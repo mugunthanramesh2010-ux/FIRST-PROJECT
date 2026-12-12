@@ -550,9 +550,11 @@ export async function handleApiRequest(pathname, method, body, headers = {}) {
 
     const resolvedSubtopics = acq.knowledge?.subtopics || acq.knowledge?.knowledgeDimensions?.subtopics || [];
     const kbKeywords = acq.knowledge?.knowledgeDimensions?.technicalTerminology || [];
+    const hasRealDocument = Boolean(documentContext && documentContext.trim()) || acq.sourceType === 'verified_document';
     const kbEvidence = acq.adequateKnowledge && acq.knowledge?.passages?.length > 0
       ? acq.knowledge.passages.slice(0, 6).map(p => `[${p.sourceFile || 'Ref'}, p.${p.pageNumber || 1}] ${p.text}`).join('\n\n')
       : (documentContext ? documentContext.slice(0, 2000) : '');
+    const docEvidenceForExtract = hasRealDocument ? (documentContext || kbEvidence) : '';
 
     // Single active model (llama3.2:latest) with bounded context window num_ctx: 2048
     const localModel = modelRegistry.getModelForRole('reasoning') || SINGLE_ACTIVE_MODEL;
@@ -564,14 +566,19 @@ export async function handleApiRequest(pathname, method, body, headers = {}) {
     const seenIds = new Set(priorSeed.map(q => q?.id).filter(Boolean));
     const rejectedGeneric = [];
 
-    try {
-      const batchSize = Math.min(targetCount, 4);
-      const controller = new AbortController();
-      const timeoutMs = Math.min(45000, Math.max(22000, batchSize * 7000));
-      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    const maxOllamaRounds = Math.min(3, Math.ceil(targetCount / 2));
+    for (let round = 0; round < maxOllamaRounds && validatedQuestions.length < targetCount; round++) {
+      try {
+        const batchSize = Math.min(2, targetCount - validatedQuestions.length);
+        const roundSubtopicHint = resolvedSubtopics.length > 0
+          ? resolvedSubtopics.slice((round * 2) % resolvedSubtopics.length).concat(resolvedSubtopics).slice(0, 4).join(', ')
+          : '';
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 24000);
+        const alreadyAsked = [...priorSeed, ...validatedQuestions];
 
-      const prompt = `You are a distinguished university oral viva examiner in "${cleanSubject}" on topic "${cleanTopic}"${targetConcept !== cleanTopic ? ` (focus concept: "${targetConcept}")` : ''}.
-${resolvedSubtopics.length > 0 ? `SYLLABUS SUBTOPICS TO ASSESS ACROSS DISTINCT CONCEPTS: ${resolvedSubtopics.slice(0, 8).join(', ')}\n` : ''}${kbEvidence ? `AUTHORITATIVE REFERENCE PASSAGES (MUST GROUND IN THESE):\n${kbEvidence}\n` : ''}${priorSeed.length > 0 ? `DO NOT REPEAT THESE PREVIOUS QUESTIONS OR SAME CALCULATION TASKS:\n${priorSeed.slice(-5).map(p => `- ${p.questionText}`).join('\n')}\n` : ''}
+        const prompt = `You are a distinguished university oral viva examiner in "${cleanSubject}" on topic "${cleanTopic}"${targetConcept !== cleanTopic ? ` (focus concept: "${targetConcept}")` : ''}.
+${roundSubtopicHint ? `SYLLABUS SUBTOPICS TO ASSESS ACROSS DISTINCT CONCEPTS: ${roundSubtopicHint}\n` : ''}${kbEvidence ? `AUTHORITATIVE REFERENCE PASSAGES (MUST GROUND IN THESE):\n${kbEvidence.slice(0, 1200)}\n` : ''}${alreadyAsked.length > 0 ? `DO NOT REPEAT THESE PREVIOUS QUESTIONS OR SAME CALCULATION TASKS:\n${alreadyAsked.slice(-5).map(p => `- ${p.questionText}`).join('\n')}\n` : ''}
 Generate ${batchSize} distinct, concrete academic viva questions strictly grounded in "${cleanSubject} -> ${cleanTopic}".
 MANDATORY RULES:
 1. NEVER write broad generic questions like "Explain the core mechanism of ${cleanTopic}", "What are the fundamental principles of ${cleanTopic}?", or "Describe the governing principles of ${cleanTopic}".
@@ -598,80 +605,83 @@ Return STRICT JSON:
   ]
 }`;
 
-      const ollamaRes = await fetch('http://127.0.0.1:11434/api/generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          model: localModel,
-          prompt,
-          stream: false,
-          format: 'json',
-          options: {
-            temperature: 0.35,
-            num_ctx: 2048,
-            num_predict: Math.min(1800, Math.max(600, batchSize * 380)),
-            top_p: 0.9
-          }
-        })
-      });
-      clearTimeout(timeoutId);
-
-      if (ollamaRes.ok) {
-        const raw = await ollamaRes.json();
-        const parsed = JSON.parse(raw.response);
-        if (parsed?.questions && Array.isArray(parsed.questions)) {
-          for (const rawQ of parsed.questions) {
-            const candidate = {
-              ...rawQ,
-              id: `q_ai_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-              subject: cleanSubject,
-              topic: cleanTopic,
-              subtopic: rawQ.subtopic || resolvedSubtopics[validatedQuestions.length % Math.max(1, resolvedSubtopics.length)] || cleanTopic,
-              concept: rawQ.concept || targetConcept,
-              sourceType: 'ollama_single_validated'
-            };
-            const crossCheck = dynamicKnowledgeBase.checkCrossSubjectMismatch(
-              cleanSubject,
-              cleanTopic,
-              `${candidate.questionText || ''} ${(candidate.options || []).join(' ')}`
-            );
-            if (crossCheck.contaminated) continue;
-            const val = outputValidator.validate(candidate, {
-              subject: cleanSubject,
-              topic: cleanTopic,
-              subtopics: resolvedSubtopics,
-              knowledgeKeywords: kbKeywords,
-              previouslyAskedQuestions: [...priorSeed, ...validatedQuestions]
-            });
-            if (!val.isValid) {
-              rejectedGeneric.push({ questionText: candidate.questionText, reasons: val.checks?.reasons || [] });
-              continue;
+        const ollamaRes = await fetch('http://127.0.0.1:11434/api/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            model: localModel,
+            prompt,
+            stream: false,
+            format: 'json',
+            options: {
+              temperature: 0.35,
+              num_ctx: 2048,
+              num_predict: 950,
+              top_p: 0.9
             }
-            const dup = duplicateDetector.checkDuplicate(candidate, [...priorSeed, ...validatedQuestions], {
-              subject: cleanSubject,
-              topic: cleanTopic
-            });
-            if (!dup.isDuplicate) {
-              const accepted = { ...val.sanitizedQuestion, sourceType: 'ollama_single_validated' };
-              duplicateDetector.recordFingerprint(accepted, { subject: cleanSubject, topic: cleanTopic, subtopic: accepted.subtopic });
-              validatedQuestions.push(accepted);
-              seenIds.add(accepted.id);
-              seenTexts.add(accepted.questionText.toLowerCase());
-            } else {
-              rejectedGeneric.push({ questionText: candidate.questionText, reasons: [dup.reason] });
+          })
+        });
+        clearTimeout(timeoutId);
+
+        if (ollamaRes.ok) {
+          const raw = await ollamaRes.json();
+          const parsed = JSON.parse(raw.response);
+          if (parsed?.questions && Array.isArray(parsed.questions)) {
+            for (const rawQ of parsed.questions) {
+              if (validatedQuestions.length >= targetCount) break;
+              const candidate = {
+                ...rawQ,
+                id: `q_ai_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                subject: cleanSubject,
+                topic: cleanTopic,
+                subtopic: rawQ.subtopic || resolvedSubtopics[validatedQuestions.length % Math.max(1, resolvedSubtopics.length)] || cleanTopic,
+                concept: rawQ.concept || targetConcept,
+                sourceType: 'ollama_single_validated'
+              };
+              const crossCheck = dynamicKnowledgeBase.checkCrossSubjectMismatch(
+                cleanSubject,
+                cleanTopic,
+                `${candidate.questionText || ''} ${(candidate.options || []).join(' ')}`
+              );
+              if (crossCheck.contaminated) continue;
+              const val = outputValidator.validate(candidate, {
+                subject: cleanSubject,
+                topic: cleanTopic,
+                subtopics: resolvedSubtopics,
+                knowledgeKeywords: kbKeywords,
+                previouslyAskedQuestions: [...priorSeed, ...validatedQuestions]
+              });
+              if (!val.isValid) {
+                rejectedGeneric.push({ questionText: candidate.questionText, reasons: val.checks?.reasons || [] });
+                continue;
+              }
+              const dup = duplicateDetector.checkDuplicate(candidate, [...priorSeed, ...validatedQuestions], {
+                subject: cleanSubject,
+                topic: cleanTopic
+              });
+              if (!dup.isDuplicate) {
+                const accepted = { ...val.sanitizedQuestion, sourceType: 'ollama_single_validated' };
+                duplicateDetector.recordFingerprint(accepted, { subject: cleanSubject, topic: cleanTopic, subtopic: accepted.subtopic });
+                validatedQuestions.push(accepted);
+                seenIds.add(accepted.id);
+                seenTexts.add(accepted.questionText.toLowerCase());
+              } else {
+                rejectedGeneric.push({ questionText: candidate.questionText, reasons: [dup.reason] });
+              }
             }
           }
         }
+      } catch (ollamaErr) {
+        // Fall back cleanly to deterministic validated synthesis below (never invoke a 2nd AI model)
+        break;
       }
-    } catch (ollamaErr) {
-      // Fall back cleanly to deterministic validated synthesis below (never invoke a 2nd AI model)
     }
 
     // Fill remaining count using deterministic domain/document-grounded generator (subject-locked & zero duplicates)
     if (validatedQuestions.length < targetCount && !strictDocumentOnly) {
       const remaining = targetCount - validatedQuestions.length;
-      const domainQuestions = generateOfflineDeepQuestions(cleanTopic, targetCount, documentContext || kbEvidence, cleanSubject);
+      const domainQuestions = generateOfflineDeepQuestions(cleanTopic, targetCount, docEvidenceForExtract, cleanSubject);
       for (const dq of domainQuestions) {
         if (validatedQuestions.length >= targetCount) break;
         const normalizedDq = { ...dq, subject: cleanSubject, topic: cleanTopic, sourceType: 'offline_ontology' };
@@ -706,7 +716,7 @@ Return STRICT JSON:
           subjectName: cleanSubject,
           topic: cleanTopic,
           concept: targetConcept,
-          documentContext: documentContext || kbEvidence,
+          documentContext: docEvidenceForExtract,
           index: extraIdx++,
           seenQuestionIds: seenIds,
           seenFingerprints: seenTexts
