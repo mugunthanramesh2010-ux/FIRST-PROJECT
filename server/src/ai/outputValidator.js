@@ -100,8 +100,20 @@ export class OutputValidator {
       checks.reasons.push('Question contains corrupted Office XML manifest metadata.');
     }
     if (qLower.includes('what operational mechanism and governing constraints define the function of') ||
-        qLower.includes('core theoretical foundations, dynamic principles, and governing invariants')) {
+        qLower.includes('core theoretical foundations, dynamic principles, and governing invariants') ||
+        qLower.includes('what fundamental principle defines the theoretical basis and operational behavior') ||
+        qLower.includes('scaling an input baseline of') ||
+        qLower.includes('coordinates closed-loop stability across the primary signal path') ||
+        qLower.includes('what behavioral regime is observed as excitation exceeds the linear threshold') ||
+        qLower.includes('automated telemetry registers an anomalous 40% performance drop') ||
+        qLower.includes('minimum required design capacity')) {
       checks.reasons.push('Question contains banned abstract template phrasing.');
+    }
+
+    // Reject broad-subject parroting stems without concrete academic concept/task
+    if (/^(?:explain|describe|outline|state|discuss|what\s+(?:are|is))\s+(?:the\s+)?(?:core|basic|fundamental|governing|primary|general|main)\s+(?:mechanism|principles?|functioning|concepts?|theory|framework|basis|operation)\s+of\s+[a-z0-9\s,&/-]{3,65}[.?!]?$/i.test(qLower.trim()) ||
+        /\b(?:explain the core mechanism of|what are the fundamental principles of|describe the governing principles of|explain the basic functioning of)\b/i.test(qLower)) {
+      checks.reasons.push('Generic broad-subject prompt rejected: question only asks for the core/fundamental principles of the topic name without testing concrete knowledge.');
     }
 
     // Cross-discipline quarantine checks
@@ -145,7 +157,11 @@ export class OutputValidator {
           if (oLower.includes('secondary transient artifact') ||
               oLower.includes('inverts the parameter scaling relationship') ||
               oLower.includes('verified operational relationship and governing constraints') ||
-              oLower.includes('establishes the formal analytical relationship coupling input parameters')) {
+              oLower.includes('establishes the formal analytical relationship coupling input parameters') ||
+              oLower.includes('defines deterministic transfer functions and boundary relationships') ||
+              oLower.includes('assumes static open-loop behavior with non-responsive operational thresholds') ||
+              oLower.includes('enforces coupled conservation and constitutive constraints') ||
+              oLower.includes('primary operational mechanism governing topic dynamics')) {
             checks.reasons.push(`Option ${idx + 1} contains banned generic template phrasing.`);
           }
         });
@@ -164,9 +180,19 @@ export class OutputValidator {
     }
 
     if (topic && topic.length > 3) {
-      // Check if topic or its principal root word is reflected in question, concept, or expected keywords
-      const topicWords = topic.split(/\s+/).filter(w => w.length > 3);
-      const matchedWord = topicWords.some(w => qLower.includes(w) || (question.expectedKeywords || []).some(k => String(k).toLowerCase().includes(w)));
+      // Check if topic, subject subtopics, or KB technical terms are reflected in question, concept, or expected keywords
+      const subtopicList = Array.isArray(context.subtopics) ? context.subtopics : [];
+      const kbTerms = Array.isArray(context.knowledgeKeywords) ? context.knowledgeKeywords : [];
+      const alignmentPool = [topic, String(context.subject || ''), ...subtopicList, ...kbTerms]
+        .join(' ')
+        .toLowerCase()
+        .split(/[\s,()/-]+/)
+        .filter(w => w.length > 3 && !/^(core|topic|topics|engineering|science|systems|general|principles)$/.test(w));
+      const matchedWord = alignmentPool.length === 0 || alignmentPool.some(w =>
+        qLower.includes(w) ||
+        String(question.concept || '').toLowerCase().includes(w) ||
+        (question.expectedKeywords || []).some(k => String(k).toLowerCase().includes(w))
+      );
       if (!matchedWord && !context.referenceEvidence?.length) {
         checks.reasons.push(`Question lacks direct lexical alignment with target topic "${context.topic}".`);
       }

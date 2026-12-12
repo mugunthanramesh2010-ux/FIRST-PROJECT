@@ -801,45 +801,76 @@ Return ONLY valid JSON describing this exact topic's verified academic scope:
       }
     }
 
-    // 4. Check curriculum registry (exact/whole-word subject & topic match)
+    // 4. Check curriculum registry (exact/whole-word subject & topic match, plus broad-topic subtopic decomposition)
     const normSubj = normalizeString(cleanSubj);
     const normTop = normalizeString(cleanTop);
-    const regSubj = Object.values(ACADEMIC_REGISTRY).find(s => normalizeString(s.name) === normSubj);
+    const regSubj = Object.values(ACADEMIC_REGISTRY).find(s => {
+      const sn = normalizeString(s.name);
+      return sn === normSubj || (normSubj.length >= 4 && sn.includes(normSubj));
+    });
     const regTopic = regSubj && Object.values(regSubj.topics).find(t => {
       const tn = normalizeString(t.name);
       return tn === normTop || (normTop.length >= 4 && (tn.includes(normTop) || normTop.includes(tn)));
     });
 
-    if (regTopic) {
-      const regConcepts = Object.entries(regTopic.concepts || {}).map(([cKey, cObj]) => ({
-        id: cKey,
-        name: cObj.name,
-        definition: cObj.learningObjective || `${cObj.name} in ${regTopic.name}`,
-        prerequisites: [],
-        learningObjective: cObj.learningObjective || `Understand and apply ${cObj.name}`,
-        equations: (cObj.questions || []).map(q => q.numericalDetails?.formula).filter(Boolean),
-        evidencePassages: [],
-        assessableSkills: [`Explain and solve problems on ${cObj.name}`],
-        commonMisconceptions: []
-      }));
+    const isBroadSubjectTopic = regSubj && !regTopic && (
+      normTop === normalizeString(regSubj.name) ||
+      (normTop.length >= 4 && normalizeString(regSubj.name).includes(normTop)) ||
+      normTop.includes('core topics') ||
+      normTop === 'general' ||
+      normTop === 'fundamentals'
+    );
+
+    if (regTopic || isBroadSubjectTopic) {
+      const topicEntries = regTopic ? [regTopic] : Object.values(regSubj.topics || {});
+      const regConcepts = [];
+      for (const tEntry of topicEntries) {
+        for (const [cKey, cObj] of Object.entries(tEntry.concepts || {})) {
+          regConcepts.push({
+            id: cKey,
+            subtopic: tEntry.name,
+            name: cObj.name,
+            definition: cObj.learningObjective || `${cObj.name} in ${tEntry.name}`,
+            prerequisites: [],
+            learningObjective: cObj.learningObjective || `Understand and apply ${cObj.name}`,
+            equations: (cObj.questions || []).map(q => q.numericalDetails?.formula).filter(Boolean),
+            evidencePassages: (cObj.questions || []).slice(0, 1).map((q, qi) => ({
+              passageId: q.id || `reg_${cKey}_${qi}`,
+              sourceFile: `syllabus:${regSubj.name}:${tEntry.name}`,
+              section: tEntry.name,
+              page: 1,
+              text: `${cObj.name}: ${cObj.learningObjective || ''} ${(q.modelAnswer || '').slice(0, 220)}`.trim()
+            })),
+            assessableSkills: [`Explain and solve problems on ${cObj.name}`],
+            commonMisconceptions: []
+          });
+        }
+      }
 
       return {
         adequateKnowledge: true,
-        sourceType: 'curriculum_registry',
+        sourceType: regTopic ? 'curriculum_registry' : 'curriculum_registry_subtopics',
         knowledge: {
-          topicId: this._topicKey(regTopic.name),
-          topic: regTopic.name,
+          topicId: this._topicKey(regTopic ? regTopic.name : regSubj.name),
+          topic: regTopic ? regTopic.name : cleanTop,
           subject: regSubj.name,
           subjectId: regSubj.id,
-          evidenceStatus: 'curriculum_registry',
+          isBroadTopic: Boolean(isBroadSubjectTopic),
+          subtopics: topicEntries.map(t => t.name),
+          evidenceStatus: regTopic ? 'curriculum_registry' : 'curriculum_registry_subtopics',
           knowledgeDimensions: {
-            subjectMeaning: `${regSubj.name}: ${regTopic.name}`,
-            topicDefinition: `Verified curriculum specification for ${regTopic.name} in ${regSubj.name}.`,
-            topicBoundaries: `Scoped strictly to ${regTopic.name} concepts.`,
-            subtopics: regConcepts.map(c => c.name),
+            subjectMeaning: `${regSubj.name}: ${regTopic ? regTopic.name : 'Full Syllabus Scope'}`,
+            topicDefinition: regTopic
+              ? `Verified curriculum specification for ${regTopic.name} in ${regSubj.name}.`
+              : `Broad topic "${cleanTop}" decomposed into syllabus subtopics: ${topicEntries.map(t => t.name).join(', ')}.`,
+            topicBoundaries: `Scoped strictly to ${regTopic ? regTopic.name : regSubj.name} syllabus subtopics and concepts.`,
+            subtopics: topicEntries.map(t => t.name),
             coreConcepts: regConcepts.map(c => c.name),
-            technicalTerminology: regConcepts.map(c => c.name),
-            prerequisites: regTopic.prerequisites || [`Foundations of ${regSubj.name}`],
+            technicalTerminology: Array.from(new Set([
+              ...topicEntries.map(t => t.name),
+              ...regConcepts.map(c => c.name)
+            ])),
+            prerequisites: (regTopic?.prerequisites) || [`Foundations of ${regSubj.name}`],
             equationsAndRelationships: regConcepts.flatMap(c => c.equations),
             applications: [],
             learningObjectives: regConcepts.map(c => c.learningObjective),
@@ -848,7 +879,7 @@ Return ONLY valid JSON describing this exact topic's verified academic scope:
           },
           concepts: regConcepts,
           learningObjectives: regConcepts.map(c => c.learningObjective),
-          passages: []
+          passages: regConcepts.flatMap(c => c.evidencePassages || [])
         }
       };
     }

@@ -416,12 +416,13 @@ export class AssessmentManager {
       for (let i = 0; i < questionCount; i++) {
         const qFormat = formats[i % formats.length];
         const concept = conceptsList[i % conceptsList.length] || targetTopic;
+        const normDiff = updated.difficulty || (!updated.difficultyPolicy || /adaptive|dynamic/i.test(updated.difficultyPolicy) ? 'Intermediate' : updated.difficultyPolicy);
         const qPkg = GenerateAcademicQuestionPackage({
           subjectName: targetSubject,
           topic: targetTopic,
           concept,
           questionType: qFormat,
-          difficulty: updated.difficultyPolicy || 'Intermediate',
+          difficulty: normDiff,
           documentContext: docContext,
           index: i + 1,
           seenQuestionIds,

@@ -17,9 +17,13 @@ const FINGERPRINTS_FILE = path.join(FINGERPRINTS_DIR, 'question_fingerprints.jso
 const SYNONYM_MAP = {
   calculate: 'compute',
   determine: 'compute',
+  identify: 'compute',
+  select: 'compute',
+  obtain: 'compute',
   find: 'compute',
   evaluate: 'compute',
   derive: 'compute',
+  predict: 'compute',
   explain: 'describe',
   articulate: 'describe',
   clarify: 'describe',
@@ -45,14 +49,21 @@ const SYNONYM_MAP = {
   prevent: 'avoid',
   mitigate: 'avoid',
   eliminate: 'avoid',
-  suppress: 'avoid'
+  suppress: 'avoid',
+  bits: 'bit',
+  binary: 'bit',
+  corresponding: 'match',
+  associated: 'match',
+  represented: 'encode',
+  encoded: 'encode'
 };
 
 const STOP_WORDS = new Set([
   'the', 'a', 'an', 'is', 'are', 'was', 'were', 'be', 'been', 'being',
   'in', 'on', 'at', 'of', 'for', 'to', 'from', 'by', 'with', 'as', 'into',
   'that', 'which', 'who', 'what', 'when', 'where', 'why', 'how', 'does', 'do',
-  'did', 'can', 'could', 'would', 'should', 'under', 'during', 'between', 'through'
+  'did', 'can', 'could', 'would', 'should', 'under', 'during', 'between', 'through',
+  'state', 'value', 'given'
 ]);
 
 export class DuplicateDetector {
@@ -181,6 +192,30 @@ export class DuplicateDetector {
     return this._sha256(normalizedSvg);
   }
 
+  /**
+   * Level G structural SVG signature ignoring <text> labels so relabeled diagrams are detected
+   */
+  computeDiagramStructureFingerprint(svg) {
+    if (!svg || typeof svg !== 'string') return null;
+    const stripped = svg
+      .replace(/<text\b[^>]*>.*?<\/text>/gi, '<text/>')
+      .replace(/id="[^"]*"/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return this._sha256(stripped);
+  }
+
+  /**
+   * Extract meaningful semantic task words (stripping filler glue words like "match"/"encode"/"bit")
+   */
+  _extractTaskCoreTokens(nearCanonical) {
+    const glue = new Set([...STOP_WORDS, 'match', 'encode', '#topic', '#num']);
+    return String(nearCanonical || '')
+      .split(/\s+/)
+      .map(t => t.trim())
+      .filter(t => t.length >= 2 && !glue.has(t));
+  }
+
   computeHintFingerprint(hints) {
     if (!Array.isArray(hints) || hints.length === 0) return null;
     return this._sha256(hints.map(h => this.normalizeExact(h)).sort().join('||'));
@@ -201,10 +236,12 @@ export class DuplicateDetector {
 
     const numericalParams = (qText.match(/\b\d+(?:\.\d+)?\b/g) || []).slice(0, 10);
 
+    const subtopic = question.subtopic || context.subtopic || topic;
     return {
       questionId: question.id || `q_fp_${Date.now()}`,
       subjectId: question.subjectId || context.subjectId || subject.toLowerCase().replace(/[^a-z0-9]/g, '_'),
       topicId: question.topicId || context.topicId || topic.toLowerCase().replace(/[^a-z0-9]/g, '_'),
+      subtopicId: question.subtopicId || context.subtopicId || String(subtopic).toLowerCase().replace(/[^a-z0-9]/g, '_'),
       conceptId: concept,
       learningObjective: question.learningObjective || context.learningObjective || '',
       questionText: qText,
@@ -212,18 +249,23 @@ export class DuplicateDetector {
       cognitiveLevel: question.bloomLevel || 'Understanding',
       difficulty: question.difficulty || 'Intermediate',
       requiredKnowledge: question.expectedKeywords || [],
-      reasoningTask: question.format || 'Theory',
+      reasoningTask: question.reasoningTask || question.format || 'Theory',
       numericalParams,
+      isNumericalTask: Boolean(question.format === 'Numerical' || question.numericalDetails || (numericalParams.length >= 2 && /\b(calculate|compute|determine|find|what is)\b/i.test(qText))),
       exactHash: this._sha256(exactNorm),
       nearCanonical: nearCanon,
       nearHash: this._sha256(nearCanon.split(' ').sort().join(' ')),
+      coreTaskHash: this._sha256(this._extractTaskCoreTokens(nearCanon).sort().join(' ') + '|' + numericalParams.join(',')),
       templateSkeleton: skeleton,
       templateHash: this._sha256(skeleton),
       optionFingerprint: this.computeOptionFingerprint(question.options),
+      diagramIdentity: question.diagramCaption || (question.diagramSvg ? 'svg_diagram' : null),
       diagramFingerprint: this.computeDiagramFingerprint(question.diagramSvg),
+      diagramStructureHash: this.computeDiagramStructureFingerprint(question.diagramSvg),
       hintFingerprint: this.computeHintFingerprint(question.hints),
       semanticFingerprint: question.semanticFingerprint || this._sha256(`${subject}::${topic}::${concept}::${nearCanon}`),
       sourceDocumentReferences: question.sourceReference ? [question.sourceReference] : (question.referenceEvidence || []),
+      studentUsageHistory: context.studentId ? [context.studentId] : [],
       createdAt: new Date().toISOString(),
       useCount: 1,
       lastUsedAt: new Date().toISOString()
@@ -258,14 +300,15 @@ export class DuplicateDetector {
         };
       }
 
-      // Level B: Near Duplicate (word reordering, synonym substitution, numeric value change, topic swap)
-      const candBagWords = new Set(candFp.nearCanonical.split(' ').filter(w => w.length > 2));
-      const prevBagWords = new Set(prevFp.nearCanonical.split(' ').filter(w => w.length > 2));
+      // Level B: Near / Wording Duplicate (word reordering, synonym substitution, numeric relabeling, topic swap, paraphrased identical task)
+      const candBagWords = new Set(this._extractTaskCoreTokens(candFp.nearCanonical));
+      const prevBagWords = new Set(this._extractTaskCoreTokens(prevFp.nearCanonical));
       const intersection = [...candBagWords].filter(w => prevBagWords.has(w)).length;
       const union = new Set([...candBagWords, ...prevBagWords]).size;
       const nearJaccard = union > 0 ? intersection / union : 0;
 
-      if (candFp.nearHash === prevFp.nearHash || nearJaccard >= 0.85) {
+      const sameNumTokens = JSON.stringify(candFp.numericalParams) === JSON.stringify(prevFp.numericalParams);
+      if (candFp.nearHash === prevFp.nearHash || (candFp.coreTaskHash && prevFp.coreTaskHash && candFp.coreTaskHash === prevFp.coreTaskHash) || nearJaccard >= 0.78 || (nearJaccard >= 0.7 && candFp.numericalParams.length > 0 && sameNumTokens)) {
         return {
           isDuplicate: true,
           level: 'LEVEL_B_NEAR',
@@ -275,12 +318,27 @@ export class DuplicateDetector {
         };
       }
 
+      // Level F: Numerical Repetition (same calculation structure/template with only superficial number changes)
+      if (
+        candFp.isNumericalTask &&
+        prevFp.isNumericalTask &&
+        candFp.templateHash === prevFp.templateHash &&
+        !options.allowNumericDrill
+      ) {
+        return {
+          isDuplicate: true,
+          level: 'LEVEL_F_NUMERICAL',
+          matchedQuestionId: prevFp.questionId,
+          reason: 'Level F (Numerical Repetition): Question repeats the same calculation structure with only superficial number changes.'
+        };
+      }
+
       // Level C: Semantic Duplicate
       const semSim = this.computeSemanticSimilarity(candFp.questionText, prevFp.questionText, ctx);
       const sameSubjectTopic =
         String(candFp.subjectId || '').toLowerCase() === String(prevFp.subjectId || '').toLowerCase() &&
         String(candFp.topicId || '').toLowerCase() === String(prevFp.topicId || '').toLowerCase();
-      if (semSim >= 0.82 || (sameSubjectTopic && semSim >= 0.72 && candFp.conceptId && candFp.conceptId === prevFp.conceptId && !options.allowIntentionalRevision)) {
+      if (semSim >= 0.80 || (sameSubjectTopic && semSim >= 0.68 && candFp.conceptId && candFp.conceptId === prevFp.conceptId && !options.allowIntentionalRevision)) {
         return {
           isDuplicate: true,
           level: 'LEVEL_C_SEMANTIC',
@@ -301,7 +359,7 @@ export class DuplicateDetector {
         };
       }
 
-      // Level E: Shuffled MCQ Options / Repeated Diagram / Repeated Hints / Unnecessary Learning Objective Repetition
+      // Level E / G: Shuffled MCQ Options / Repeated or Relabeled Diagram / Repeated Hints / Repeated Concept+Task
       if (candFp.optionFingerprint && prevFp.optionFingerprint && candFp.optionFingerprint === prevFp.optionFingerprint) {
         return {
           isDuplicate: true,
@@ -311,12 +369,21 @@ export class DuplicateDetector {
         };
       }
 
-      if (candFp.diagramFingerprint && prevFp.diagramFingerprint && candFp.diagramFingerprint === prevFp.diagramFingerprint && !options.allowSharedDiagram) {
+      if (!options.allowSharedDiagram && candFp.diagramFingerprint && prevFp.diagramFingerprint && candFp.diagramFingerprint === prevFp.diagramFingerprint) {
         return {
           isDuplicate: true,
           level: 'LEVEL_E_REPEATED_DIAGRAM',
           matchedQuestionId: prevFp.questionId,
           reason: 'Level E (Repeated Diagram): Reuses an identical SVG diagram already displayed in this session.'
+        };
+      }
+
+      if (!options.allowSharedDiagram && candFp.diagramStructureHash && prevFp.diagramStructureHash && candFp.diagramStructureHash === prevFp.diagramStructureHash) {
+        return {
+          isDuplicate: true,
+          level: 'LEVEL_G_DIAGRAM',
+          matchedQuestionId: prevFp.questionId,
+          reason: 'Level G (Diagram Repetition): Reuses the same SVG diagram structure with relabeled text already displayed in this session.'
         };
       }
 

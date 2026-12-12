@@ -154,12 +154,7 @@ export class AdaptiveEngine {
     const isNumericChoice = typeof userAnswer === 'number' || (typeof userAnswer === 'string' && /^[0-3]$/.test(userAnswer.trim()));
     const options = question.options && question.options.length > 0
       ? question.options
-      : [
-          `Option A: Primary operational mechanism governing topic dynamics`,
-          `Option B: Secondary boundary condition with non-linear feedback characteristics`,
-          `Option C: Secondary condition or non-applicable parameter`,
-          `Option D: Parametric degradation observed during transient transitions`
-        ];
+      : [];
 
     if (isNumericChoice) {
       const selectedIdx = typeof userAnswer === 'number' ? userAnswer : parseInt(userAnswer, 10);

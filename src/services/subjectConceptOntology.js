@@ -743,6 +743,10 @@ export function generateConceptGroundedQuestions(subject, topic, concept, config
       seenFingerprints
     });
 
+    if (!qPackage || qPackage.valid === false || !qPackage.questionText) {
+      break;
+    }
+
     seenQuestionIds.add(qPackage.id);
     if (qPackage.semanticFingerprint) seenFingerprints.add(qPackage.semanticFingerprint);
     if (qPackage.questionText) seenFingerprints.add(qPackage.questionText.trim().toLowerCase().slice(0, 60));

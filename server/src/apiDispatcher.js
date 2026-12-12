@@ -116,6 +116,10 @@ export async function handleApiRequest(pathname, method, body, headers = {}) {
       knownMisconceptions: body.knownMisconceptions || []
     });
 
+    if (Array.isArray(body.referenceEvidence) && body.referenceEvidence.length > 0 && (!context.referenceEvidence || context.referenceEvidence.length === 0)) {
+      context.referenceEvidence = body.referenceEvidence;
+    }
+
     const question = await questionGenerator.generateQuestion(context, body);
 
     // Strict student-facing isolation: strip answer keys, rubrics, and internal model telemetry
@@ -544,9 +548,11 @@ export async function handleApiRequest(pathname, method, body, headers = {}) {
       return { status: 400, body: { success: false, error: acq.error, message: acq.message } };
     }
 
+    const resolvedSubtopics = acq.knowledge?.subtopics || acq.knowledge?.knowledgeDimensions?.subtopics || [];
+    const kbKeywords = acq.knowledge?.knowledgeDimensions?.technicalTerminology || [];
     const kbEvidence = acq.adequateKnowledge && acq.knowledge?.passages?.length > 0
-      ? acq.knowledge.passages.slice(0, 4).map(p => `[${p.sourceFile || 'Ref'}, p.${p.pageNumber || 1}] ${p.text}`).join('\n')
-      : (documentContext ? documentContext.slice(0, 1500) : '');
+      ? acq.knowledge.passages.slice(0, 6).map(p => `[${p.sourceFile || 'Ref'}, p.${p.pageNumber || 1}] ${p.text}`).join('\n\n')
+      : (documentContext ? documentContext.slice(0, 2000) : '');
 
     // Single active model (llama3.2:latest) with bounded context window num_ctx: 2048
     const localModel = modelRegistry.getModelForRole('reasoning') || SINGLE_ACTIVE_MODEL;
@@ -555,6 +561,8 @@ export async function handleApiRequest(pathname, method, body, headers = {}) {
       ? previousQuestions.map(q => (typeof q === 'string' ? { questionText: q } : q)).filter(Boolean)
       : [];
     const seenTexts = new Set(priorSeed.map(q => String(q.questionText || '').toLowerCase()).filter(Boolean));
+    const seenIds = new Set(priorSeed.map(q => q?.id).filter(Boolean));
+    const rejectedGeneric = [];
 
     try {
       const batchSize = Math.min(targetCount, 4);
@@ -562,17 +570,23 @@ export async function handleApiRequest(pathname, method, body, headers = {}) {
       const timeoutMs = Math.min(45000, Math.max(22000, batchSize * 7000));
       const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
-      const prompt = `You are a distinguished university oral viva examiner in "${cleanSubject}" on topic "${cleanTopic}" (focus concept: "${targetConcept}").
-${kbEvidence ? `AUTHORITATIVE REFERENCE PASSAGES (MUST GROUND IN THESE):\n${kbEvidence}\n` : ''}
-${priorSeed.length > 0 ? `DO NOT REPEAT THESE PREVIOUS QUESTIONS:\n${priorSeed.slice(-5).map(p => `- ${p.questionText}`).join('\n')}\n` : ''}
-Generate ${batchSize} distinct, concept-specific viva examination questions strictly on "${cleanSubject} -> ${cleanTopic}".
-Rules: NO generic templates, NO repeated concepts, 4 plausible options if MCQ, valid answer key, 4 progressive hints.
+      const prompt = `You are a distinguished university oral viva examiner in "${cleanSubject}" on topic "${cleanTopic}"${targetConcept !== cleanTopic ? ` (focus concept: "${targetConcept}")` : ''}.
+${resolvedSubtopics.length > 0 ? `SYLLABUS SUBTOPICS TO ASSESS ACROSS DISTINCT CONCEPTS: ${resolvedSubtopics.slice(0, 8).join(', ')}\n` : ''}${kbEvidence ? `AUTHORITATIVE REFERENCE PASSAGES (MUST GROUND IN THESE):\n${kbEvidence}\n` : ''}${priorSeed.length > 0 ? `DO NOT REPEAT THESE PREVIOUS QUESTIONS OR SAME CALCULATION TASKS:\n${priorSeed.slice(-5).map(p => `- ${p.questionText}`).join('\n')}\n` : ''}
+Generate ${batchSize} distinct, concrete academic viva questions strictly grounded in "${cleanSubject} -> ${cleanTopic}".
+MANDATORY RULES:
+1. NEVER write broad generic questions like "Explain the core mechanism of ${cleanTopic}", "What are the fundamental principles of ${cleanTopic}?", or "Describe the governing principles of ${cleanTopic}".
+2. Every question must assess ONE concrete technical task (e.g., parameter calculation, phase/constellation/waveform interpretation, operating-region classification, method comparison, fault diagnosis, derivation) on a DIFFERENT concept/subtopic.
+3. For MCQs: 4 technically plausible options grounded in the exact problem, valid correctIndex, 4 progressive non-leaking hints, explicit subtopic and learningObjective.
 Return STRICT JSON:
 {
   "topic": "${cleanTopic}",
   "questions": [
     {
-      "questionText": "Specific academic question",
+      "subtopic": "Concrete subtopic",
+      "concept": "Concrete concept",
+      "learningObjective": "Specific measurable objective",
+      "reasoningTask": "Calculation | Comparison | Diagnosis | Mechanism | Interpretation",
+      "questionText": "Concrete academic question with specific scenario, equation, or task",
       "type": "mcq",
       "options": ["Option A", "Option B", "Option C", "Option D"],
       "correctIndex": 0,
@@ -613,6 +627,7 @@ Return STRICT JSON:
               id: `q_ai_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
               subject: cleanSubject,
               topic: cleanTopic,
+              subtopic: rawQ.subtopic || resolvedSubtopics[validatedQuestions.length % Math.max(1, resolvedSubtopics.length)] || cleanTopic,
               concept: rawQ.concept || targetConcept,
               sourceType: 'ollama_single_validated'
             };
@@ -625,17 +640,26 @@ Return STRICT JSON:
             const val = outputValidator.validate(candidate, {
               subject: cleanSubject,
               topic: cleanTopic,
+              subtopics: resolvedSubtopics,
+              knowledgeKeywords: kbKeywords,
               previouslyAskedQuestions: [...priorSeed, ...validatedQuestions]
             });
+            if (!val.isValid) {
+              rejectedGeneric.push({ questionText: candidate.questionText, reasons: val.checks?.reasons || [] });
+              continue;
+            }
             const dup = duplicateDetector.checkDuplicate(candidate, [...priorSeed, ...validatedQuestions], {
               subject: cleanSubject,
               topic: cleanTopic
             });
-            if (val.isValid && !dup.isDuplicate) {
+            if (!dup.isDuplicate) {
               const accepted = { ...val.sanitizedQuestion, sourceType: 'ollama_single_validated' };
-              duplicateDetector.recordFingerprint(accepted, { subject: cleanSubject, topic: cleanTopic });
+              duplicateDetector.recordFingerprint(accepted, { subject: cleanSubject, topic: cleanTopic, subtopic: accepted.subtopic });
               validatedQuestions.push(accepted);
+              seenIds.add(accepted.id);
               seenTexts.add(accepted.questionText.toLowerCase());
+            } else {
+              rejectedGeneric.push({ questionText: candidate.questionText, reasons: [dup.reason] });
             }
           }
         }
@@ -645,7 +669,7 @@ Return STRICT JSON:
     }
 
     // Fill remaining count using deterministic domain/document-grounded generator (subject-locked & zero duplicates)
-    if (validatedQuestions.length < targetCount) {
+    if (validatedQuestions.length < targetCount && !strictDocumentOnly) {
       const remaining = targetCount - validatedQuestions.length;
       const domainQuestions = generateOfflineDeepQuestions(cleanTopic, targetCount, documentContext || kbEvidence, cleanSubject);
       for (const dq of domainQuestions) {
@@ -660,44 +684,63 @@ Return STRICT JSON:
         const val = outputValidator.validate(normalizedDq, {
           subject: cleanSubject,
           topic: cleanTopic,
+          subtopics: resolvedSubtopics,
+          knowledgeKeywords: kbKeywords,
           previouslyAskedQuestions: [...priorSeed, ...validatedQuestions]
         });
+        if (!val.isValid) continue;
         const dup = duplicateDetector.checkDuplicate(normalizedDq, [...priorSeed, ...validatedQuestions], { subject: cleanSubject, topic: cleanTopic });
-        if (val.isValid && !dup.isDuplicate && !seenTexts.has((normalizedDq.questionText || '').toLowerCase())) {
-          duplicateDetector.recordFingerprint(normalizedDq, { subject: cleanSubject, topic: cleanTopic });
+        if (!dup.isDuplicate && !seenTexts.has((normalizedDq.questionText || '').toLowerCase())) {
+          duplicateDetector.recordFingerprint(normalizedDq, { subject: cleanSubject, topic: cleanTopic, subtopic: normalizedDq.subtopic || cleanTopic });
           validatedQuestions.push(normalizedDq);
+          seenIds.add(normalizedDq.id);
           seenTexts.add((normalizedDq.questionText || '').toLowerCase());
         }
       }
-      // If still short and more variants are needed from registry/synthesizer
+      // Pull unseen syllabus/subtopic entries cleanly using seenQuestionIds (never repeat same question)
       let extraIdx = validatedQuestions.length + 1;
       let attempts = 0;
-      while (validatedQuestions.length < targetCount && attempts < remaining + 6) {
+      while (validatedQuestions.length < targetCount && attempts < remaining + 10) {
         attempts++;
         const pkg = GenerateAcademicQuestionPackage({
           subjectName: cleanSubject,
           topic: cleanTopic,
           concept: targetConcept,
           documentContext: documentContext || kbEvidence,
-          index: extraIdx++
+          index: extraIdx++,
+          seenQuestionIds: seenIds,
+          seenFingerprints: seenTexts
         });
-        if (pkg && pkg.valid) {
+        if (pkg && pkg.valid && pkg.questionText) {
           const taggedPkg = { ...pkg, subject: cleanSubject, topic: cleanTopic, sourceType: 'offline_ontology' };
           const dup = duplicateDetector.checkDuplicate(taggedPkg, [...priorSeed, ...validatedQuestions], { subject: cleanSubject, topic: cleanTopic });
-          if (!dup.isDuplicate) {
-            duplicateDetector.recordFingerprint(taggedPkg, { subject: cleanSubject, topic: cleanTopic });
+          if (!dup.isDuplicate && !seenTexts.has(taggedPkg.questionText.toLowerCase())) {
+            duplicateDetector.recordFingerprint(taggedPkg, { subject: cleanSubject, topic: cleanTopic, subtopic: taggedPkg.subtopic || cleanTopic });
             validatedQuestions.push(taggedPkg);
+            seenIds.add(taggedPkg.id);
+            seenTexts.add(taggedPkg.questionText.toLowerCase());
           }
+        } else if (pkg && (pkg.error === 'INSUFFICIENT_QUESTION_DIVERSITY' || pkg.error === 'INSUFFICIENT_TOPIC_KNOWLEDGE')) {
+          break;
         }
       }
     }
 
+    const insufficientDiversity = validatedQuestions.length < targetCount;
     return {
       status: 200,
       body: {
-        success: true,
+        success: validatedQuestions.length > 0,
         provider: validatedQuestions.some(q => q.sourceType === 'ollama_single_validated') ? 'ollama_single_validated' : 'offline_ontology',
         model: localModel,
+        resolvedSubtopics,
+        rejectedCount: rejectedGeneric.length,
+        insufficientDiversity,
+        ...(insufficientDiversity ? {
+          diversityNotice: validatedQuestions.length === 0
+            ? `Broad/ungrounded topic "${cleanTopic}" lacks enough distinct concepts. Provide syllabus subtopics or upload reference documents.`
+            : `Generated ${validatedQuestions.length} unique validated questions before exhausting non-repetitive subtopic concepts.`
+        } : {}),
         data: {
           questions: validatedQuestions.slice(0, targetCount)
         }

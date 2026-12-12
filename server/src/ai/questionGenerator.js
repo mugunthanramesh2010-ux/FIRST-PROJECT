@@ -45,10 +45,15 @@ export class QuestionGenerator {
       referenceEvidence = []
     } = context;
 
-    // Include acquired Knowledge Base domain structure if available
+    // Include acquired Knowledge Base domain structure & subtopic granularity if available
     const kbEntry = dynamicKnowledgeBase.getTopicKnowledge(subject, topic);
-    const kbSummary = kbEntry?.knowledgeDimensions
-      ? `\nDOMAIN KNOWLEDGE CONTEXT (${kbEntry.academicDomain || subject}):\nDefinition: ${kbEntry.knowledgeDimensions.topicDefinition}\nKey Terms: ${(kbEntry.knowledgeDimensions.technicalTerminology || []).slice(0, 8).join(', ')}\n`
+    const resolvedAcq = (!kbEntry && referenceEvidence.length === 0)
+      ? await dynamicKnowledgeBase.acquireTopicKnowledge({ subject, topic, useOllama: false })
+      : null;
+    const kbData = kbEntry || resolvedAcq?.knowledge || null;
+    const subtopicList = kbData?.knowledgeDimensions?.subtopics || kbData?.subtopics || [];
+    const kbSummary = kbData?.knowledgeDimensions
+      ? `\nDOMAIN KNOWLEDGE CONTEXT (${kbData.academicDomain || subject}):\nDefinition: ${kbData.knowledgeDimensions.topicDefinition}\nSyllabus Subtopics: ${subtopicList.slice(0, 6).join(', ')}\nKey Terms: ${(kbData.knowledgeDimensions.technicalTerminology || []).slice(0, 8).join(', ')}\n`
       : '';
 
     // 1. Build prompt for local Ollama model
@@ -67,7 +72,9 @@ Target Difficulty: ${targetDifficulty}
 Question Representation: ${questionType}
 ${kbSummary}${evidenceText}
 
-Generate exactly ONE rigorous viva question.
+Generate exactly ONE concrete, concept-specific viva question assessing a real technical calculation, mechanism, distinction, fault analysis, or derivation.
+NEVER ask generic broad-subject questions like "Explain the core mechanism of ${topic}" or "What are the fundamental principles of ${topic}".
+${subtopicList.length > 0 ? `Target one concrete subtopic or concept from: ${subtopicList.slice(0, 6).join(', ')}.` : ''}
 Support multimodal blocks if appropriate:
 - If derivation: ask student to derive the governing relation step-by-step with LaTeX equations.
 - If numerical: specify given values, units, formula, and requested quantity.
@@ -123,7 +130,11 @@ Return STRICT JSON:
         qData.sourceType = referenceEvidence.length > 0 ? 'reference_grounded' : 'domain_model_grounded';
         qData.telemetry = res.telemetry;
 
-        const validation = outputValidator.validate(qData, context);
+        const validation = outputValidator.validate(qData, {
+          ...context,
+          subtopics: subtopicList,
+          knowledgeKeywords: kbData?.knowledgeDimensions?.technicalTerminology || []
+        });
         if (validation.isValid) {
           duplicateDetector.recordFingerprint(validation.sanitizedQuestion, context);
           return validation.sanitizedQuestion;
@@ -140,9 +151,17 @@ Return STRICT JSON:
    * 100% offline, zero cloud, completely domain-accurate.
    */
   generateProceduralFallbackQuestion(context) {
-    const { subject, topic, conceptId, targetDifficulty, questionType, referenceEvidence } = context;
+    const {
+      subject,
+      topic,
+      conceptId,
+      targetDifficulty,
+      questionType,
+      referenceEvidence,
+      previouslyAskedQuestions = []
+    } = context;
 
-    const cleanTopic = topic || subject || 'Core Principles';
+    const cleanTopic = topic || subject || 'General Engineering';
     const cleanSubj = subject || topic || 'General Engineering';
     const isDerivation = questionType === 'derivation';
     const isNumerical = questionType === 'numerical';
@@ -150,22 +169,32 @@ Return STRICT JSON:
     const isCaseStudy = questionType === 'case_study';
     const isMcq = questionType === 'mcq';
 
-    // 1. Resolve through Academic Assessment Registry first
+    const seenIds = new Set(previouslyAskedQuestions.map(q => q?.id).filter(Boolean));
+    const seenFps = new Set(previouslyAskedQuestions.map(q => q?.semanticFingerprint).filter(Boolean));
+
+    // 1. Resolve through Academic Assessment Registry first (with index + seenQuestionIds for non-repetition!)
     const acadPkg = GenerateAcademicQuestionPackage({
       subjectName: cleanSubj,
       topic: cleanTopic,
       concept: conceptId || cleanTopic,
       questionType: questionType || 'conceptual',
       difficulty: targetDifficulty || 'Intermediate',
-      academicLevel: 'Undergraduate'
+      academicLevel: 'Undergraduate',
+      referenceEvidence,
+      referencePassages: referenceEvidence,
+      index: previouslyAskedQuestions.length + 1,
+      seenQuestionIds: seenIds,
+      seenFingerprints: seenFps
     });
 
-    if (acadPkg && acadPkg.verifiedReference) {
+    if (acadPkg && acadPkg.valid && (acadPkg.verifiedReference || referenceEvidence?.length > 0)) {
       return {
         id: acadPkg.id || `q_proc_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
         subject: acadPkg.subject,
         topic: acadPkg.topic,
+        subtopic: acadPkg.subtopic || acadPkg.topic,
         conceptId: acadPkg.concept,
+        concept: acadPkg.concept,
         questionText: acadPkg.questionText,
         text: acadPkg.questionText,
         type: acadPkg.type,
@@ -176,6 +205,7 @@ Return STRICT JSON:
         correctIndex: acadPkg.correctIndex,
         modelAnswer: acadPkg.modelAnswer,
         explanation: acadPkg.explanation,
+        diagramSvg: acadPkg.diagramSvg || null,
         referenceEvidence: referenceEvidence || [],
         sourceType: 'registered_academic_curriculum',
         requiredAnswerConcepts: Object.values(acadPkg.rubric || {}),
@@ -191,10 +221,11 @@ Return STRICT JSON:
     }
 
     const textToMatch = `${cleanSubj} ${cleanTopic}`.toLowerCase();
+    const isComm = /\b(?:communication|telecom|qpsk|bpsk|fm\b|frequency modulation|amplitude modulation|pcm|pulse code|constellation|shannon|nyquist|modulation|antenna|carrier)\b/i.test(textToMatch);
     const isCS = /algorithm|sort|quick|tree|graph|operating system|paging|memory|deadlock|process|cpu|network|tcp|database|sql|code|software|compiler|data structure/i.test(textToMatch);
     const isControl = /damping|second-order|transfer function|bode|nyquist|root locus|feedback|stability|overshoot|state-space|pid/i.test(textToMatch);
-    const isElectronics = /circuit|op-amp|opamp|semiconductor|transistor|diode|amplif|impedance|frequency|fpga|vlsi|verilog|timing/i.test(textToMatch);
-    const isMaterials = /stress|strain|mohr|shear|bending|torsion|young|elastic|hooke|beam|buckling|yield/i.test(textToMatch);
+    const isElectronics = /circuit|op-amp|opamp|semiconductor|transistor|diode|amplif|impedance|frequency|fpga|vlsi|verilog|timing|mosfet/i.test(textToMatch);
+    const isMaterials = /stress|strain|mohr|shear|bending|torsion|young|elastic|hooke|beam|buckling|yield|shaft/i.test(textToMatch);
     const isFluid = /fluid|bernoulli|reynolds|viscosity|pipe|navier|boundary layer|laminar|turbulent|flow/i.test(textToMatch);
     const isMed = /cardiac|heart|physiology|starling|blood|vessel|respiratory|cell|enzyme/i.test(textToMatch);
     const isLaw = /law|contract|estoppel|promissory|tort|jurisdiction|statute|court|justice/i.test(textToMatch);
@@ -206,7 +237,22 @@ Return STRICT JSON:
     let rubric = {};
     let hints = [];
 
-    if (isCS) {
+    if (isComm) {
+      qText = `In ${cleanTopic} for communication systems, compute the theoretical channel capacity C using Shannon-Hartley's theorem for a 4 kHz AWGN voice channel with signal-to-noise power ratio SNR = 63, and explain how M-ary phase modulation (such as QPSK) improves spectral efficiency relative to BPSK.`;
+      mathBlock = `C = B \\log_2(1 + \\text{SNR}) = 4000 \\cdot \\log_2(64) = 24\\text{ kbps}`;
+      expectedKeywords.push('shannon-hartley', 'channel capacity', 'qpsk', 'spectral efficiency', 'snr', 'bandwidth');
+      rubric = {
+        criterion1: 'Compute Shannon capacity C = B log2(1 + SNR) accurately',
+        criterion2: 'Contrast bits per symbol k = log2(M) between BPSK (k=1) and QPSK (k=2)',
+        criterion3: 'Analyze bandwidth-SNR-BER trade-off under AWGN'
+      };
+      hints = [
+        'Recall Shannon-Hartley capacity formula C = B * log2(1 + SNR).',
+        'Notice that 1 + SNR = 64 = 2^6, giving log2(64) = 6 bits/s/Hz.',
+        'Compare number of phase constellation points in BPSK (M=2) vs QPSK (M=4).',
+        'Higher M increases bits per symbol while narrowing constellation symbol distance under fixed average power.'
+      ];
+    } else if (isCS) {
       if (isDerivation) {
         qText = `Derive the analytical recurrence relation and time-complexity solution for ${cleanTopic} across best-case, average-case, and worst-case partitions. Detail recursive branch depths and master theorem conditions.`;
         mathBlock = `T(N) = 2T(N/2) + \\Theta(N) \\implies T(N) = \\Theta(N \\log N)`;
@@ -348,14 +394,24 @@ Return STRICT JSON:
         `Hint 3: Determine the algebraic multiplicity (root multiplicity) of each eigenvalue.`,
         `Hint 4: Verify whether the dimension of the null space (geometric multiplicity) equals algebraic multiplicity.`
       ];
-    } else {
+    } else if (acadPkg && acadPkg.valid && acadPkg.questionText) {
       qText = acadPkg.questionText;
       expectedKeywords.push(cleanTopic.toLowerCase(), ...(acadPkg.expectedKeywords || []));
       rubric = acadPkg.rubric || {
-        criterion1: `Formulate core principles and definitions of ${cleanTopic}`,
+        criterion1: `Apply concepts accurately to ${cleanTopic}`,
         criterion2: `Demonstrate governing relations and cause-effect interactions`
       };
       hints = acadPkg.hints;
+    } else {
+      return {
+        id: `q_gap_${Date.now()}`,
+        valid: false,
+        error: acadPkg?.error || 'INSUFFICIENT_TOPIC_KNOWLEDGE',
+        message: acadPkg?.message || `Insufficient validated syllabus knowledge or reference documents for "${cleanSubj} -> ${cleanTopic}". Please provide narrower subtopics or upload approved course materials.`,
+        subject: cleanSubj,
+        topic: cleanTopic,
+        questionText: ''
+      };
     }
 
     const question = {

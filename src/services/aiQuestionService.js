@@ -286,8 +286,8 @@ export function validateQuestionPackage(pkg, topic = '') {
     level: pkg.level || 1,
     bloomLevel: pkg.bloomLevel || 'Understanding',
     type: validatedType,
-    questionText: qText || `Explain the core mechanism of ${topic || 'the system'}.`,
-    text: qText || `Explain the core mechanism of ${topic || 'the system'}.`,
+    questionText: qText,
+    text: qText,
     options: validatedType === 'mcq' ? validatedOptions : null,
     correctIndex: validatedType === 'mcq' ? validatedCorrectIndex : undefined,
     hints: validatedHints.slice(0, 4),
@@ -2066,6 +2066,25 @@ const SUBJECT_DOMAINS = {
           'Low Km = high affinity; high Km = low affinity.'
         ],
         expectedKeywords: ['michaelis-menten', 'km', 'vmax', 'substrate affinity', 'enzyme kinetics']
+      },
+      {
+        questionText: 'In aerobic stirred-tank bioreactor design, why does maintaining a high volumetric mass-transfer coefficient (kLa) with a Rushton turbine prevent dissolved oxygen from dropping below the critical threshold C_crit?',
+        type: 'mcq',
+        options: [
+          'Oxygen Transfer Rate OTR = kLa * (C* - CL) must stay greater than or equal to cellular Oxygen Uptake Rate (OUR) to sustain oxidative ATP synthesis',
+          'Higher impeller agitation converts nitrogen gas directly into glucose substrate inside the liquid phase',
+          'Rushton turbines eliminate gas-liquid interfacial surface area a so bubbles dissolve faster',
+          'Increasing kLa lowers saturation solubility C* to zero under sparged operation'
+        ],
+        correctIndex: 0,
+        bloomLevel: 'Analysis',
+        hints: [
+          'Compare volumetric oxygen supply rate OTR = kLa(C* - CL) with cellular demand OUR = qO2 * X.',
+          'Consider how impeller shear breaks sparged gas bubbles into finer diameters, enlarging specific interfacial area a.',
+          'Notice that when OTR < OUR, dissolved oxygen CL drops toward zero and cells shift to anaerobic fermentation.',
+          'Keeping kLa sufficiently high maintains CL > C_crit throughout scale-up.'
+        ],
+        expectedKeywords: ['bioreactor', 'kla', 'otr', 'our', 'rushton turbine', 'oxygen transfer']
       }
     ]
   }
@@ -2171,71 +2190,30 @@ export function generateOfflineDeepQuestions(rawTopic, targetCount = 10, documen
       qList.push({ ...normalizeQuestion(base, qList.length, cleanTopic, cleanSubj), sourceType: 'offline_ontology' });
     });
 
-    // 2. If more questions needed than in the base pool, synthesize domain-accurate analytical variations
-    if (qList.length < count) {
-      const analyticalPerspectives = [
-        'Analyze the performance trade-off and boundary conditions for',
-        'In terms of mathematical derivation and limiting behavior, evaluate',
-        'Under non-ideal physical implementation or edge failure modes, analyze',
-        'Compare the computational or experimental efficiency of alternative approaches to',
-        'Examine the foundational state transitions and design criteria for'
-      ];
-
-      let variantCounter = 0;
-      while (qList.length < count) {
-        const base = domainQuestions[variantCounter % domainQuestions.length];
-        const prefix = analyticalPerspectives[variantCounter % analyticalPerspectives.length];
-
-        const variantQ = {
-          ...base,
-          id: `q_ai_var_${variantCounter + 1}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          level: ((variantCounter % 3) + 2),
-          bloomLevel: variantCounter % 3 === 0 ? 'Application' : variantCounter % 3 === 1 ? 'Analysis' : 'Evaluation',
-          questionText: `${prefix} ${cleanTopic}: ${base.questionText.replace(/^(In\s+[^,]+,\s*|What\s+is\s+|Explain\s+)/i, '')}`,
-          hints: base.hints ? base.hints.map(h => `${h}`) : null
-        };
-
-        qList.push({ ...normalizeQuestion(variantQ, qList.length, cleanTopic, cleanSubj), sourceType: 'offline_ontology' });
-        variantCounter++;
-      }
-    }
-
-    // Return randomized selection of targetCount
+    // Return strictly unique, authentic domain questions (no fake prefix-reworded wrapper clones)
     return qList.slice(0, count);
   }
 
   // 3. UNIVERSAL DYNAMIC SUBJECT SYNTHESIZER (Subject-Aware, Concept-Grounded Viva Engine)
   const conceptResult = autoDetectConcepts(rawSubject, cleanTopic);
   const detectedConcepts = conceptResult.concepts || [];
-  const selectedConcept = detectedConcepts[0] || `${cleanTopic} Operational Parameters`;
+  const selectedConcept = detectedConcepts[0] || cleanTopic;
 
   const groundedQuestions = generateConceptGroundedQuestions(
     conceptResult.subject || rawSubject || cleanTopic,
-    conceptResult.topic || cleanTopic,
+    cleanTopic || conceptResult.topic,
     selectedConcept,
     { count, questionType: 'mixed', difficulty: 'Adaptive' }
   );
 
   if (groundedQuestions && groundedQuestions.length > 0) {
-    return groundedQuestions.slice(0, count).map((q, idx) => normalizeQuestion(q, idx, cleanTopic));
+    return groundedQuestions
+      .filter(q => q && q.valid !== false && q.questionText)
+      .slice(0, count)
+      .map((q, idx) => normalizeQuestion(q, idx, cleanTopic, cleanSubj));
   }
 
-  // Final deterministic fallback with subject-safe normalization
-  return [
-    normalizeQuestion({
-      level: 1,
-      bloomLevel: 'Understanding',
-      type: 'text',
-      questionText: `What technical principles and governing mechanisms define ${selectedConcept} in the analysis of ${cleanTopic}?`,
-      hints: [
-        `State the formal scientific definition of ${selectedConcept}.`,
-        `Identify the primary operational variables involved.`,
-        `Discuss how these variables influence overall system response in ${cleanTopic}.`,
-        `Relate this concept to practical engineering or scientific execution.`
-      ],
-      expectedKeywords: [cleanTopic.toLowerCase(), selectedConcept.toLowerCase(), 'definition', 'variables', 'operation']
-    }, 0, cleanTopic)
-  ];
+  return [];
 }
 
 // Generate questions directly from uploaded syllabus/document text
@@ -2257,11 +2235,22 @@ export function generateQuestionsFromDocument(documentText, topic, count = 10) {
     );
   };
 
-  const paragraphs = documentText
+  let paragraphs = documentText
     .replace(/\[[^\]]+\]/g, ' ')
     .split(/\n\n+|\r\n\r\n+/)
     .map(p => p.replace(/\s+/g, ' ').trim())
     .filter(p => p.length > 35 && !isContainerMetadata(p));
+
+  if (paragraphs.length < count) {
+    const sentFallback = documentText
+      .replace(/\[[^\]]+\]/g, ' ')
+      .split(/(?<=[.!?])\s+|\r?\n/)
+      .map(s => s.replace(/\s+/g, ' ').trim())
+      .filter(s => s.length > 30 && !isContainerMetadata(s));
+    if (sentFallback.length > paragraphs.length) {
+      paragraphs = sentFallback;
+    }
+  }
 
   const questions = [];
   const cleanTopic = topic || 'Uploaded Subject Material';
@@ -2275,37 +2264,49 @@ export function generateQuestionsFromDocument(documentText, topic, count = 10) {
     ));
     const t1 = techTerms[0] || cleanTopic;
     const t2 = techTerms[1] || techTerms[0] || cleanTopic;
-    const clauseMatch = keySentence.match(/\b(prevents?|governs?|requires?|determines?|produces?|increases?|reduces?|maintains?|transfers?|enables?|causes?|occurs?\s+when)\s+([^.,;]+)/i);
+    const clauseMatch = keySentence.match(/\b(prevents?|governs?|requires?|determines?|produces?|increases?|reduces?|maintains?|transfers?|enables?|causes?|achieves?|captures?|occurs?\s+when)\s+([^.,;]+)/i);
     const coreAction = clauseMatch ? `${clauseMatch[1]} ${clauseMatch[2]}`.trim() : keySentence.slice(0, 110);
 
-    let fOptions = null;
-    let fCorrect = 0;
-    if (idx % 2 === 0) {
-      const rawOpts = [
-        `It ${coreAction.replace(/^(is|are)\s+/i, 'operates so that ')}`,
-        `It removes the dependency on ${t1} so that ${t2} varies arbitrarily with zero stability impact`,
-        `It predicts the opposite limit where ${t1} completely suppresses ${t2} during nominal operation`,
-        `It treats ${t1} as an uncoupled constant that has zero influence on ${cleanTopic}`
-      ].map(o => o.charAt(0).toUpperCase() + o.slice(1));
+    const rawOpts = [
+      clauseMatch
+        ? `It ${coreAction.replace(/^(is|are)\s+/i, 'operates so that ')}`
+        : `${coreAction.charAt(0).toUpperCase()}${coreAction.slice(1)}`,
+      idx % 2 === 0
+        ? `It removes the dependency on ${t1} so that ${t2} varies arbitrarily with zero stability impact`
+        : `Disabling ${t1} maximizes system efficiency without affecting ${t2}`,
+      idx % 2 === 0
+        ? `It predicts the opposite limit where ${t1} completely suppresses ${t2} during nominal operation`
+        : `Nominal operation enforces an uncoupled constant output independent of ${t1}`,
+      idx % 2 === 0
+        ? `It treats ${t1} as an uncoupled constant that has zero influence on ${cleanTopic}`
+        : `Arbitrary variations in ${t2} leave ${t1} completely unaffected across thresholds`
+    ].map(o => o.charAt(0).toUpperCase() + o.slice(1));
 
-      const indexed = rawOpts.map((opt, i) => ({ text: opt, isCorrect: i === 0 }));
-      for (let i = indexed.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [indexed[i], indexed[j]] = [indexed[j], indexed[i]];
-      }
-      fOptions = indexed.map(item => item.text);
-      fCorrect = indexed.findIndex(item => item.isCorrect);
+    const indexed = rawOpts.map((opt, i) => ({ text: opt, isCorrect: i === 0 }));
+    for (let i = indexed.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [indexed[i], indexed[j]] = [indexed[j], indexed[i]];
     }
+    const fOptions = indexed.map(item => item.text);
+    const fCorrect = indexed.findIndex(item => item.isCorrect);
+
+    const qStems = [
+      `In ${cleanTopic}, how do ${t1} and ${t2} interact to govern the operating condition described in the uploaded material?`,
+      `Which constraint or relationship linking ${t1} with ${t2} is established for ${cleanTopic}?`,
+      `When evaluating ${t1} inside ${cleanTopic}, what outcome follows from its coupling with ${t2}?`,
+      `In the uploaded reference for ${cleanTopic}, what parameter dependency controls ${t1} relative to ${t2}?`
+    ];
 
     questions.push({
       id: `q_doc_${idx + 1}_${Date.now()}`,
       level: (idx % 3) + 1,
       bloomLevel: idx % 3 === 0 ? 'Understanding' : idx % 3 === 1 ? 'Application' : 'Analysis',
-      type: idx % 2 === 0 ? 'mcq' : 'text',
-      questionText: `Based on the uploaded course material for ${cleanTopic}: Analyze the technical role of ${t1} described in "${keySentence.slice(0, 140)}".`,
+      type: 'mcq',
+      questionText: qStems[idx % qStems.length],
       options: fOptions,
       correctIndex: fCorrect,
       modelAnswer: keySentence,
+      explanation: `Verified against the uploaded course material: ${keySentence}`,
       hints: [
         `Locate the passage referencing ${t1} in the uploaded material for ${cleanTopic}.`,
         `Examine how ${t1} connects to ${t2} within the stated mechanism.`,

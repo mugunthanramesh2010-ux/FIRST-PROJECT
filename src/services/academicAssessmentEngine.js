@@ -233,6 +233,344 @@ export const ACADEMIC_REGISTRY = {
                 diagramSvg: null
               }
             ]
+          },
+          'scale-up and mass transfer': {
+            name: 'Scale-Up, Agitation & Bioprocess Kinetics',
+            learningObjective: 'Analyze oxygen demand-supply matching, impeller power correlations, chemostat washout, and bioreactor scale-up constraints.',
+            questions: [
+              {
+                id: 'bt_bd_su_1',
+                questionText: 'During scale-up of an aerobic stirred-tank bioreactor from bench scale (10 L) to industrial scale (10,000 L), why does maintaining constant tip speed (N * Di) often cause dissolved oxygen depletion while keeping constant P/V drastically increases mechanical power requirements?',
+                type: 'mcq',
+                format: 'Comparison',
+                difficulty: 'Advanced',
+                bloomLevel: 'Analysis',
+                options: [
+                  'Maintaining constant tip speed decreases specific power input P/V inversely with impeller diameter, lowering kLa, whereas constant P/V scales power proportionally with total volume V',
+                  'Impeller Reynolds number stays strictly constant regardless of vessel diameter or fluid density',
+                  'Oxygen solubility C* drops to zero as hydrostatic head pressure increases with liquid depth',
+                  'Turbulent eddy dissipation eliminates gas hold-up in vessels larger than 500 L'
+                ],
+                correctIndex: 0,
+                modelAnswer: 'In turbulent stirred tanks, ungassed power scales as P ~ N^3 * Di^5 while V ~ Di^3, so constant tip speed (N*Di = const) causes P/V ~ 1/Di^2 to drop sharply at large scale, reducing kLa. Conversely, holding P/V constant requires linear growth in motor power (P ~ V).',
+                explanation: 'Option A is correct: constant tip speed scales down volumetric power P/V as 1/Di^2, diminishing bubble breakup and kLa, while constant P/V preserves kLa at steep motor power cost.',
+                hints: [
+                  'Write ungassed turbulent power P = Np * rho * N^3 * Di^5 and tank volume V proportional to Di^3.',
+                  'Express volumetric power P/V in terms of impeller tip speed (pi * N * Di) and diameter Di.',
+                  'Notice P/V scales proportionally to (tip speed)^3 / Di^2.',
+                  'Constant tip speed reduces P/V at larger Di, starving mass transfer, whereas constant P/V requires proportional motor capacity growth.'
+                ],
+                expectedKeywords: ['scale-up', 'tip speed', 'power per unit volume', 'kla', 'impeller diameter'],
+                diagramSvg: null
+              },
+              {
+                id: 'bt_bd_su_2',
+                questionText: 'In an aerobic batch culture, cell biomass concentration is X = 8.0 g/L and specific oxygen uptake rate is qO2 = 1.5 mmol O2 / (g cell · h). Calculate the Oxygen Uptake Rate (OUR) required from the bioreactor sparger system.',
+                type: 'mcq',
+                format: 'Numerical',
+                difficulty: 'Intermediate',
+                bloomLevel: 'Application',
+                numericalDetails: {
+                  formula: 'OUR = qO2 * X',
+                  givenParameters: { 'qO2': '1.5 mmol/(g·h)', 'X': '8.0 g/L' },
+                  stepByStep: 'OUR = 1.5 * 8.0 = 12.0 mmol O2/(L·h)',
+                  unit: 'mmol/(L·h)',
+                  calculatedValue: 12
+                },
+                options: [
+                  '12.0 mmol O2/(L·h)',
+                  '5.33 mmol O2/(L·h)',
+                  '9.50 mmol O2/(L·h)',
+                  '24.0 mmol O2/(L·h)'
+                ],
+                correctIndex: 0,
+                modelAnswer: 'Volumetric Oxygen Uptake Rate is OUR = qO2 * X = 1.5 mmol/(g·h) * 8.0 g/L = 12.0 mmol O2/(L·h). To avoid oxygen limitation, OTR must stay >= OUR.',
+                explanation: 'Option A is correct: multiplying specific uptake rate qO2 (1.5) by cell density X (8.0) gives OUR = 12.0 mmol O2/(L·h).',
+                hints: [
+                  'Identify specific oxygen consumption rate qO2 and biomass concentration X.',
+                  'Apply OUR = qO2 * X.',
+                  'Check unit consistency: mmol/(g·h) multiplied by g/L leaves mmol/(L·h).',
+                  'Compute the product of 1.5 and 8.0 in mmol O2/(L·h).'
+                ],
+                expectedKeywords: ['our', 'oxygen uptake rate', 'specific uptake', 'biomass', 'otr'],
+                diagramSvg: null
+              },
+              {
+                id: 'bt_bd_su_3',
+                questionText: 'What distinguishes the impeller "flooding" regime from the desired "loading" and "complete dispersion" regimes in a sparged Rushton turbine bioreactor?',
+                type: 'mcq',
+                format: 'Theory',
+                difficulty: 'Intermediate',
+                bloomLevel: 'Understanding',
+                options: [
+                  'At excessive sparge gas flow relative to impeller pumping, gas overwhelms the impeller blades and rises vertically in coarse slugs through the center without radial dispersion',
+                  'Liquid medium overflows through the condenser exhaust pipe regardless of gas flow rate',
+                  'Impeller rotation stops completely because hydrostatic pressure exceeds motor torque',
+                  'Dissolved oxygen rises above 500% saturation due to supersonic bubble formation'
+                ],
+                correctIndex: 0,
+                modelAnswer: 'Impeller flooding occurs when superficial gas velocity exceeds impeller gas-handling capacity: gas bypasses the turbine vertically up the shaft instead of dispersing radially into fine bubbles, sharply dropping kLa and mixing efficiency.',
+                explanation: 'Option A is correct: flooding happens when high aeration rate overwhelms impeller pumping momentum, allowing large bubbles to channel directly up the axis.',
+                hints: [
+                  'Compare the gassing Flow Number Fl_g = Q / (N * Di^3) with the Froude number.',
+                  'Visualize what happens to rising air bubbles when agitation speed N is too low for the sparge rate Q.',
+                  'Notice how un-dispersed gas slugs channel vertically past the blades.',
+                  'Flooding cuts gas-liquid interfacial area a and degrades bioreactor mass transfer.'
+                ],
+                expectedKeywords: ['flooding', 'loading', 'dispersion', 'rushton turbine', 'sparge', 'flow number'],
+                diagramSvg: null
+              },
+              {
+                id: 'bt_bd_su_4',
+                questionText: 'Why does adding chemical antifoam (such as silicone oil or polypropylene glycol) to control foam frequently reduce the volumetric oxygen transfer coefficient (kLa) inside a stirred bioreactor?',
+                type: 'mcq',
+                format: 'Theory',
+                difficulty: 'Intermediate',
+                bloomLevel: 'Analysis',
+                options: [
+                  'Antifoam accumulates at the gas-liquid interface, increasing rigid film resistance (lowering kL) and promoting bubble coalescence (lowering specific interfacial area a)',
+                  'Antifoam chemically precipitates all gaseous oxygen into insoluble solid oxides',
+                  'Antifoam completely halts Rushton impeller rotation by freezing the culture broth',
+                  'Antifoam doubles Henrys law solubility of oxygen in aqueous salts'
+                ],
+                correctIndex: 0,
+                modelAnswer: 'Surfactant antifoams adsorb onto bubble surfaces, immobilizing the interface (reducing kL) and destabilizing liquid drainage films between colliding bubbles so small bubbles coalesce into larger bubbles (lowering a).',
+                explanation: 'Option A is correct: antifoam lowers both kL (interfacial film immobilization) and a (coalescence into larger bubbles), depressing kLa.',
+                hints: [
+                  'Consider how hydrophobic surfactant antifoams interact with bubble surfaces.',
+                  'Evaluate their dual effect on liquid-film mobility (kL) and bubble diameter/coalescence (a).',
+                  'Larger coalesced bubbles have smaller surface-area-to-volume ratio.',
+                  'Both kL and specific area a drop, lowering kLa.'
+                ],
+                expectedKeywords: ['antifoam', 'bubble coalescence', 'kla', 'interfacial area', 'film resistance'],
+                diagramSvg: null
+              },
+              {
+                id: 'bt_bd_su_5',
+                questionText: 'In continuous chemostat operation modeled by Monod growth kinetics mu = mu_max * S / (Ks + S), what happens if the dilution rate D is set strictly greater than the maximum specific growth rate mu_max?',
+                type: 'mcq',
+                format: 'Theory',
+                difficulty: 'Intermediate',
+                bloomLevel: 'Analysis',
+                options: [
+                  'Cell washout occurs because biomass is removed faster than cells can divide, driving reactor cell concentration X toward zero',
+                  'Steady-state biomass concentration increases exponentially without substrate consumption',
+                  'Residual substrate concentration drops to zero while product yield reaches 100%',
+                  'The bioreactor enters batch phase with zero outlet effluent flow'
+                ],
+                correctIndex: 0,
+                modelAnswer: 'In a sterile-feed chemostat at steady state, mu = D. Because biological specific growth rate cannot exceed mu_max, setting D > D_crit ≈ mu_max creates a negative net accumulation rate dX/dt = (mu - D)X < 0, washing cells out of the vessel.',
+                explanation: 'Option A is correct: washout occurs whenever dilution rate D = F/V exceeds maximum cell division rate mu_max.',
+                hints: [
+                  'Write the chemostat biomass mass balance: dX/dt = (mu - D) * X.',
+                  'Recall that Monod growth rate mu saturates below mu_max.',
+                  'Inspect the sign of (mu - D) when D > mu_max.',
+                  'Because mu - D < 0, X decreases monotonically until complete cell washout.'
+                ],
+                expectedKeywords: ['chemostat', 'washout', 'dilution rate', 'monod', 'biomass balance'],
+                diagramSvg: null
+              },
+              {
+                id: 'bt_bd_su_6',
+                questionText: 'When measuring kLa via the dynamic gassing-out method after stripping dissolved oxygen with nitrogen, why does a slow dissolved-oxygen (DO) electrode response time bias the apparent kLa downward if uncorrected?',
+                type: 'mcq',
+                format: 'Theory',
+                difficulty: 'Advanced',
+                bloomLevel: 'Evaluation',
+                options: [
+                  'Membrane diffusion lag inside the Clark-type DO probe convolves electrode dynamics with actual broth oxygen accumulation, slowing the measured transient slope',
+                  'Nitrogen stripping permanently turns the DO probe platinum cathode into an insulator',
+                  'Slow probes pump excess pure oxygen back into the fermentation broth',
+                  'DO electrode lag cancels out bulk concentration saturation C* completely'
+                ],
+                correctIndex: 0,
+                modelAnswer: 'Clark polarographic probes have a first-order membrane diffusion time constant tau_p. When kLa * tau_p > 0.1, probe response lags behind true bulk liquid DO concentration, requiring deconvolution of probe dynamics to avoid underestimating kLa.',
+                explanation: 'Option A is correct: membrane diffusion delay flattens the measured DO rise curve, causing apparent kLa to be underestimated unless probe time constant tau_p is modeled.',
+                hints: [
+                  'Trace oxygen transport across the polymer membrane covering a polarographic DO electrode.',
+                  'Compare the probe response time constant tau_p with the mass transfer time scale 1 / kLa.',
+                  'When 1 / kLa approaches tau_p, probe lag delays the observed transient curve.',
+                  'Uncorrected slope fitting yields an artificially lower kLa value.'
+                ],
+                expectedKeywords: ['dynamic gassing-out', 'do probe', 'time constant', 'kla', 'membrane lag'],
+                diagramSvg: null
+              },
+              {
+                id: 'bt_bd_su_7',
+                questionText: 'How does hydrostatic pressure in a tall (e.g. 20 m) bubble-column bioreactor affect local equilibrium saturation dissolved oxygen C* near the bottom sparger compared to the top headspace?',
+                type: 'mcq',
+                format: 'Theory',
+                difficulty: 'Intermediate',
+                bloomLevel: 'Application',
+                options: [
+                  'By Henrys law C* = pO2 / H, higher hydrostatic pressure at the tank bottom increases oxygen partial pressure pO2, elevating local C* and oxygen driving force near the sparger',
+                  'Hydrostatic water pressure drives C* at the bottom strictly below top headspace C*',
+                  'Henrys constant H doubles every meter of depth so no oxygen dissolves below 5 m',
+                  'Atmospheric oxygen partial pressure remains unaffected by liquid head pressure'
+                ],
+                correctIndex: 0,
+                modelAnswer: 'Total gas bubble pressure at the sparger equals headspace pressure plus hydrostatic column pressure rho*g*h. Since oxygen mole fraction yields higher partial pressure pO2, Henrys law increases equilibrium dissolved oxygen C* at the bottom.',
+                explanation: 'Option A is correct: increased hydrostatic head raises total pressure and pO2, elevating C* = pO2 / H in the lower region of tall columns.',
+                hints: [
+                  'Write total pressure P(z) at depth h below the broth surface: P = P_top + rho * g * h.',
+                  'Recall Henrys law relating dissolved saturation C* to gas-phase oxygen partial pressure pO2 = yO2 * P.',
+                  'Contrast pO2 at 20 m depth (~3 atm total) with headspace (~1 atm).',
+                  'Higher pO2 yields roughly proportional increases in local equilibrium solubility C*.'
+                ],
+                expectedKeywords: ['henrys law', 'hydrostatic pressure', 'partial pressure', 'c*', 'bubble column'],
+                diagramSvg: null
+              },
+              {
+                id: 'bt_bd_su_8',
+                questionText: 'Why are mammalian cells (e.g., CHO monoclonal antibody cultures) cultivated in low-shear bioreactors using pitched-blade impellers or gentle micro-sparging instead of high-tip-speed Rushton turbines?',
+                type: 'mcq',
+                format: 'Theory',
+                difficulty: 'Intermediate',
+                bloomLevel: 'Understanding',
+                options: [
+                  'Mammalian cells lack rigid peptidoglycan cell walls and suffer lethal hydrodynamic membrane rupture from intense Kolmogoroff micro-eddies and bursting bubbles',
+                  'Mammalian cells strictly require anaerobic fermentation with zero oxygen supply',
+                  'Pitched-blade impellers generate infinite kLa without electrical shaft power',
+                  'CHO cells possess thermophilic spores that tolerate 121°C turbine shear'
+                ],
+                correctIndex: 0,
+                modelAnswer: 'Unlike walled bacteria and yeast, animal cells have fragile lipid plasma membranes without a protective cell wall. High turbulent shear and bubble rupture at the liquid surface lyse cells, favoring gentle axial-flow impellers and Pluronic F-68 shear protectants.',
+                explanation: 'Option A is correct: lack of a rigid cell wall makes mammalian cells vulnerable to small-scale Kolmogorov eddies and bubble-bursting shear.',
+                hints: [
+                  'Compare microbial cell wall structure (peptidoglycan/chitin) with animal cell membranes.',
+                  'Evaluate where fluid shear peaks: Rushton blade trailing vortices and gas bubble bursting.',
+                  'Consider how axial-flow marine/pitched-blade impellers minimize peak shear stress.',
+                  'Protecting fragile animal cells requires low-shear mixing and mild sparging.'
+                ],
+                expectedKeywords: ['mammalian cells', 'shear sensitivity', 'cell wall', 'pitched blade', 'cho', 'eddies'],
+                diagramSvg: null
+              },
+              {
+                id: 'bt_bd_su_9',
+                questionText: 'In an airlift loop bioreactor, what physical driving force circulates the culture liquid upward through the riser and downward through the downcomer without a mechanical shaft?',
+                type: 'mcq',
+                format: 'Theory',
+                difficulty: 'Intermediate',
+                bloomLevel: 'Understanding',
+                options: [
+                  'The hydrostatic bulk density difference between the aerated lower-density riser column and the gas-free (or lower gas-holdup) downcomer column',
+                  'Electromagnetic Lorentz forces acting on neutral dissolved glucose molecules',
+                  'Centrifugal torque from external cooling jacket water pipes',
+                  'Vacuum suction applied directly above the bottom sparger manifold'
+                ],
+                correctIndex: 0,
+                modelAnswer: 'Gas injection into the riser increases riser gas holdup epsilon_r relative to downcomer epsilon_d, reducing effective riser fluid density rho_eff = rho_L*(1 - epsilon). Gravity converts this density gradient into continuous loop circulation.',
+                explanation: 'Option A is correct: unequal gas holdup between riser and downcomer creates a hydrostatic pressure differential driving passive circulation.',
+                hints: [
+                  'Compare the average density of a gas-liquid dispersion in the sparged riser vs unsparged downcomer.',
+                  'Recall that gas bubbles displace heavier liquid, creating hydrostatic pressure difference delta_P = rho_L * g * h * (epsilon_r - epsilon_d).',
+                  'No mechanical impeller shaft or seal is needed.',
+                  'Density differential drives natural thermosiphon-like loop circulation.'
+                ],
+                expectedKeywords: ['airlift bioreactor', 'riser', 'downcomer', 'gas holdup', 'density difference'],
+                diagramSvg: null
+              },
+              {
+                id: 'bt_bd_su_10',
+                questionText: 'If an industrial aerobic fermenter operates with high substrate oxidation rate and insufficient cooling jacket heat-transfer area, why does temperature runaway threaten both cellular metabolism and oxygen supply simultaneously?',
+                type: 'mcq',
+                format: 'Scenario',
+                difficulty: 'Intermediate',
+                bloomLevel: 'Analysis',
+                options: [
+                  'Elevated temperature accelerates microbial metabolic heat and respiration demand while simultaneously reducing oxygen solubility C* in aqueous broth',
+                  'Higher temperatures linearly increase aqueous dissolved oxygen solubility C* to infinite levels',
+                  'Cooling jacket overheating forces the sparger compressor to inject sterile nitrogen automatically',
+                  'Metabolic enthalpy drops below zero during exponential biomass doubling'
+                ],
+                correctIndex: 0,
+                modelAnswer: 'Exothermic aerobic respiration raises broth temperature, accelerating metabolic rates (higher OUR) and enzyme denaturation while lowering equilibrium oxygen solubility C* per Henrys law, creating a dual oxygen-limitation and thermal-stress crisis.',
+                explanation: 'Option A is correct: rising temperature increases cellular respiration demand while decreasing equilibrium oxygen solubility C* in water.',
+                hints: [
+                  'Consider how gas solubility C* changes as aqueous liquid temperature increases.',
+                  'Also track what happens to enzymatic respiration rate as broth warms slightly above optimal temperature.',
+                  'Notice the opposing squeeze: higher demand (OUR) meets lower driving force (C* - CL).',
+                  'Metabolic heat removal via internal coils or external heat exchangers is essential at large scale.'
+                ],
+                expectedKeywords: ['metabolic heat', 'oxygen solubility', 'temperature runaway', 'heat transfer', 'c*'],
+                diagramSvg: null
+              },
+              {
+                id: 'bt_bd_su_11',
+                questionText: 'Why is fed-batch substrate feeding used in high-cell-density Escherichia coli or Saccharomyces cerevisiae bioreactors instead of adding all glucose initially in batch mode?',
+                type: 'mcq',
+                format: 'Comparison',
+                difficulty: 'Intermediate',
+                bloomLevel: 'Analysis',
+                options: [
+                  'Excess initial glucose triggers osmotic inhibition and overflow metabolism (acetate or ethanol byproduct accumulation) that outpaces bioreactor OTR capacity',
+                  'Fed-batch prevents cells from dividing by permanently depleting nitrogen salts',
+                  'Adding all glucose at t = 0 sterilizes the vessel instantaneously via Maillard reaction',
+                  'Microbes require zero carbon source after entering logarithmic phase'
+                ],
+                correctIndex: 0,
+                modelAnswer: 'High initial glucose exceeds glycolytic/respiratory oxidative capacity (Crabtree effect in yeast or acetate overflow in E. coli) and exceeds cooling/OTR limits. Controlled exponential feeding keeps specific growth rate mu below the overflow threshold.',
+                explanation: 'Option A is correct: controlled substrate limitation suppresses inhibitory overflow byproducts (acetate/ethanol) and matches oxygen uptake OUR to vessel OTR.',
+                hints: [
+                  'Recall Crabtree overflow metabolism (ethanol) in yeast or acetate excretion in E. coli at excess glucose.',
+                  'Connect unrestricted fast growth with peak OUR exceeding maximum vessel OTR.',
+                  'Fed-batch regulates specific growth rate mu via feed pump rate.',
+                  'Limiting feed rate keeps metabolism oxidative, yields high biomass, and controls heat/OTR demand.'
+                ],
+                expectedKeywords: ['fed-batch', 'overflow metabolism', 'acetate', 'crabtree effect', 'otr', 'high cell density'],
+                diagramSvg: null
+              },
+              {
+                id: 'bt_bd_su_12',
+                questionText: 'What does an online off-gas Respiratory Quotient (RQ = CER / OUR) significantly greater than 1.0 indicate during aerobic baker yeast fermentation on glucose?',
+                type: 'mcq',
+                format: 'Theory',
+                difficulty: 'Advanced',
+                bloomLevel: 'Evaluation',
+                options: [
+                  'Anaerobic or fermentative overflow ethanol synthesis is occurring alongside incomplete glucose oxidation, signaling overfeeding or oxygen limitation',
+                  'Cells have entered complete stationary dormancy with zero CO2 evolution',
+                  'Pure lipid oxidation is exclusively active inside the culture',
+                  'Air sparger compressors are leaking excess compressed oxygen into the broth'
+                ],
+                correctIndex: 0,
+                modelAnswer: 'Complete aerobic glucose stoichiometry yields RQ = 1.0 (6 CO2 evolved per 6 O2 consumed). When glucose overfeeding or DO limitation induces fermentative ethanol production (generating CO2 without O2 consumption), CER/OUR rises sharply above 1.0.',
+                explanation: 'Option A is correct: fermentative CO2 production without stoichiometric O2 uptake drives RQ > 1.0, alerting the controller to reduce glucose feed.',
+                hints: [
+                  'Compare CO2 generated and O2 consumed in full aerobic glucose oxidation: C6H12O6 + 6 O2 -> 6 CO2 + 6 H2O.',
+                  'What extra gas is released during ethanol fermentation C6H12O6 -> 2 C2H5OH + 2 CO2?',
+                  'Since extra CO2 evolves with zero O2 uptake, the ratio CER / OUR increases.',
+                  'Closed-loop feed controllers throttle glucose feed back whenever RQ exceeds ~1.05.'
+                ],
+                expectedKeywords: ['respiratory quotient', 'cer', 'our', 'ethanol fermentation', 'off-gas analysis'],
+                diagramSvg: null
+              },
+              {
+                id: 'bt_bd_su_13',
+                questionText: 'In thermal sterilization kinetics, how does the thermal resistance constant (z-value) complement the decimal reduction time (D-value) when scaling steam-in-place cycles across temperatures?',
+                type: 'mcq',
+                format: 'Theory',
+                difficulty: 'Intermediate',
+                bloomLevel: 'Understanding',
+                options: [
+                  'The D-value is the time at a fixed temperature to reduce viable spores by 90%, while the z-value is the temperature increase required to reduce D-value by a factor of 10',
+                  'Both D-value and z-value have identical units of seconds per liter of broth',
+                  'The z-value measures the total steam boiler pressure drop in kilopascals',
+                  'The D-value increases exponentially whenever hold temperature is raised by z degrees'
+                ],
+                correctIndex: 0,
+                modelAnswer: 'D_T is the holding time at temperature T for one log10 (90%) survivor reduction. Across temperatures, log10(D1/D2) = (T2 - T1) / z, so raising temperature by z degrees speeds decimal spore kill tenfold.',
+                explanation: 'Option A is correct: D-value quantifies kill time at constant T (90% drop), whereas z-value quantifies temperature sensitivity per decade change in D.',
+                hints: [
+                  'Recall the log10 survivor curve vs time slope at constant temperature: 1 log reduction takes time D.',
+                  'Now plot log10(D) versus temperature T.',
+                  'The temperature span causing D to drop by one decade (factor of 10) is z.',
+                  'For Geobacillus stearothermophilus spores at 121°C, D ≈ 1–2 min and z ≈ 10°C.'
+                ],
+                expectedKeywords: ['d-value', 'z-value', 'thermal resistance', 'spores', 'log reduction'],
+                diagramSvg: null
+              }
+            ]
           }
         }
       },
@@ -479,6 +817,85 @@ export const ACADEMIC_REGISTRY = {
                   'Phase States': '50% for identifying 4 distinct carrier phases',
                   'Symbol Bit Capacity': '50% for calculating k = log2(4) = 2 bits/symbol'
                 },
+                diagramSvg: null
+              },
+              {
+                id: 'ce_dm_qpsk_graph_1',
+                questionText: 'Examine the RF transmitter power amplifier envelope response plot for modulated QPSK signals across its input drive envelope. What behavioral regime occurs when input envelope peaks exceed the linear threshold, and how does this impair QPSK communication?',
+                type: 'mcq',
+                format: 'Graph',
+                difficulty: 'Intermediate',
+                bloomLevel: 'Analysis',
+                diagramSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 200" class="w-full h-auto max-w-[500px]">
+  <rect width="520" height="200" rx="10" fill="#FFFDF8" stroke="#E2D3A7" stroke-width="2"/>
+  <line x1="60" y1="160" x2="480" y2="160" stroke="#4A5568" stroke-width="2"/>
+  <line x1="60" y1="160" x2="60" y2="30" stroke="#4A5568" stroke-width="2"/>
+  <text x="270" y="190" font-family="sans-serif" font-size="11" fill="#4A5568" text-anchor="middle">Input QPSK Envelope Drive (V_in)</text>
+  <text x="25" y="95" font-family="sans-serif" font-size="11" fill="#4A5568" text-anchor="middle" transform="rotate(-90 25 95)">PA Output Envelope</text>
+  <line x1="240" y1="160" x2="240" y2="40" stroke="#E53E3E" stroke-width="1.5" stroke-dasharray="4"/>
+  <text x="240" y="25" font-family="sans-serif" font-size="10" font-weight="bold" fill="#E53E3E" text-anchor="middle">1 dB Compression Threshold</text>
+  <path d="M 60 160 L 240 80 Q 320 60 460 55" fill="none" stroke="#2B6CB0" stroke-width="3"/>
+  <text x="140" y="110" font-family="sans-serif" font-size="10" fill="#2B6CB0" font-weight="bold">Linear Region</text>
+  <text x="360" y="50" font-family="sans-serif" font-size="10" fill="#2B6CB0" font-weight="bold">Saturation Plateau</text>
+</svg>`,
+                diagramCaption: 'RF Power Amplifier AM-AM envelope transfer characteristic showing Linear Region transitioning across 1 dB Compression Threshold into Saturation Plateau for filtered QPSK signals.',
+                options: [
+                  'The amplifier enters non-linear gain compression along a saturation plateau, causing AM-to-AM distortion and adjacent-channel spectral regrowth of pulse-shaped QPSK',
+                  'Output envelope diverges monotonically to infinite RF power regardless of DC supply rail voltage',
+                  'Output power drops discontinuously to zero watts immediately past the linear threshold',
+                  'Constellation phase angles remain completely immune while bit error rate falls to zero'
+                ],
+                correctIndex: 0,
+                modelAnswer: 'Pulse-shaped QPSK undergoes amplitude zero-crossings (high PAPR). Driving an RF PA past its 1 dB compression point flattens envelope peaks along a saturation plateau, distorting constellation symmetry and regenerating out-of-band spectral sidelobes.',
+                explanation: 'Option A is correct: driving pulse-shaped QPSK into the saturation plateau compresses output gain (AM-AM/AM-PM distortion), corrupting constellation points and creating spectral regrowth.',
+                hints: [
+                  'Observe the PA transfer curve to the right of the vertical 1 dB Compression Threshold marker.',
+                  'Notice how output RF envelope flattens out into a bounded saturation plateau.',
+                  'Recall that root-raised-cosine filtered QPSK has non-constant envelope fluctuations.',
+                  'Gain compression on envelope peaks creates intermodulation distortion and adjacent-channel spectral regrowth (mitigated via OQPSK or pi/4-QPSK).'
+                ],
+                expectedKeywords: ['qpsk', 'saturation plateau', 'gain compression', 'spectral regrowth', 'papr', 'linear region'],
+                rubric: {
+                  'Graph Interpretation': '50% for identifying Linear Region to Saturation Plateau transition',
+                  'RF Impact': '50% for linking compression to spectral regrowth and constellation distortion'
+                }
+              }
+            ]
+          },
+          'bit rate and bandwidth scaling': {
+            name: 'Symbol Rate & Passband Bandwidth Scaling',
+            learningObjective: 'Relate binary bit rate, M-ary symbol rate, and raised-cosine passband bandwidth.',
+            questions: [
+              {
+                id: 'ce_dm_qpsk_rate_num',
+                questionText: 'A digital microwave link uses QPSK modulation to transmit a serial binary stream at bit rate Rb = 12 Mbps through a root-raised-cosine pulse-shaping filter with roll-off alpha = 0.25. Calculate the required QPSK symbol rate (Rs) and null-to-null passband bandwidth (BT).',
+                type: 'mcq',
+                format: 'Numerical',
+                difficulty: 'Intermediate',
+                bloomLevel: 'Application',
+                numericalDetails: {
+                  formula: 'Rs = Rb / log2(4) = Rb / 2; BT = Rs * (1 + alpha)',
+                  givenParameters: { 'Rb': '12 Mbps', 'M': '4 (QPSK)', 'alpha': '0.25' },
+                  stepByStep: 'Rs = 12 Mbps / 2 bits/sym = 6 Mbaud; BT = 6 Mbaud * (1 + 0.25) = 7.5 MHz',
+                  unit: 'MHz',
+                  calculatedValue: 7.5
+                },
+                options: [
+                  'Rs = 6 Mbaud, BT = 7.5 MHz',
+                  'Rs = 12 Mbaud, BT = 15.0 MHz',
+                  'Rs = 3 Mbaud, BT = 3.75 MHz',
+                  'Rs = 6 Mbaud, BT = 6.0 MHz'
+                ],
+                correctIndex: 0,
+                modelAnswer: 'Since QPSK encodes k = 2 bits per symbol, symbol rate Rs = Rb / 2 = 12 / 2 = 6 Mbaud. With roll-off factor alpha = 0.25, occupied passband bandwidth BT = Rs * (1 + alpha) = 6 * 1.25 = 7.5 MHz.',
+                explanation: 'Option A is correct: Rs = 12 Mbps / 2 = 6 Mbaud, and raised-cosine occupied bandwidth BT = 6 * (1 + 0.25) = 7.5 MHz.',
+                hints: [
+                  'First determine bits per symbol k = log2(M) = 2 for QPSK.',
+                  'Compute symbol rate Rs = Rb / k = 12 Mbps / 2 = 6 Mbaud.',
+                  'Apply the raised-cosine passband bandwidth equation BT = Rs * (1 + alpha).',
+                  'Substitute Rs = 6 Mbaud and alpha = 0.25 into the raised-cosine bandwidth relation.'
+                ],
+                expectedKeywords: ['qpsk', 'symbol rate', 'bit rate', 'baud', 'roll-off', 'bandwidth'],
                 diagramSvg: null
               }
             ]
@@ -2780,474 +3197,59 @@ export function SynthesizeConceptFacetQuestion({
   context = {},
   seenFingerprints = new Set()
 }) {
-  const cleanSubj = String(subjectName || 'General Engineering').trim();
-  const cleanTop = String(topic || 'Core Topic').trim();
+  const cleanSubj = String(subjectName || '').trim();
+  const cleanTop = String(topic || '').trim();
   const cleanC = String(concept || cleanTop).replace(/\([^)]*\)/g, '').trim();
 
-  const lowerSubj = cleanSubj.toLowerCase();
-  const lowerTop = cleanTop.toLowerCase();
-  const lowerC = cleanC.toLowerCase();
-  const isComm = lowerSubj.includes('communicat') || lowerSubj.includes('telecom') || lowerSubj.includes('ece') || lowerSubj.includes('signal') || lowerTop.includes('modulat') || lowerTop.includes('gmsk') || lowerTop.includes('pcm') || lowerTop.includes('antenna');
-  const isCS = lowerSubj.includes('computer') || lowerSubj.includes('software') || lowerSubj.includes('algorithm') || lowerSubj.includes('dsa') || lowerSubj.includes('data structure') || lowerSubj.includes('database') || lowerSubj.includes('network');
-  const isControl = lowerSubj.includes('control') || lowerTop.includes('bode') || lowerTop.includes('pid');
+  // Never emit canned boilerplate ("In the study of X...", "scaling an input baseline...", "closed-loop stability schematic").
+  // Instead, search verified ACADEMIC_REGISTRY subtopics/concepts matching this subject/topic before reporting exhaustion.
+  const normS = normalizeString(cleanSubj);
+  const normT = normalizeString(cleanTop);
+  const regSubj = Object.values(ACADEMIC_REGISTRY).find(s => {
+    const sn = normalizeString(s.name);
+    return sn === normS || (normS.length >= 4 && (sn.includes(normS) || normS.includes(sn)));
+  });
 
-  const cycle = Math.floor(Math.abs(facetIndex) / 10) + 1;
-  const cycleTag = cycle > 1 ? ` (Analysis Phase ${cycle})` : '';
+  if (regSubj) {
+    const candidates = [];
+    for (const topObj of Object.values(regSubj.topics || {})) {
+      const tn = normalizeString(topObj.name);
+      const isTopicMatch = !normT || normT === normS || normS.includes(normT) || tn.includes(normT) || normT.includes(tn);
+      for (const cObj of Object.values(topObj.concepts || {})) {
+        for (const q of (cObj.questions || [])) {
+          candidates.push({ topName: topObj.name, conceptName: cObj.name, q, priority: isTopicMatch ? 1 : 0 });
+        }
+      }
+    }
+    candidates.sort((a, b) => b.priority - a.priority);
 
-  // Find next unused facet if this facet's base text was already seen
-  let effectiveFacet = Math.abs(facetIndex) % 10;
-  for (let offset = 0; offset < 10; offset++) {
-    const candidateFacet = (effectiveFacet + offset) % 10;
-    const testKey = `${cleanSubj}::${cleanTop}::${cleanC}::facet_${candidateFacet}_c${cycle}`;
-    if (!seenFingerprints.has(testKey)) {
-      effectiveFacet = candidateFacet;
-      break;
+    const unseen = candidates.filter(({ topName, conceptName, q }) => {
+      const fp = `reg_${q.id}`;
+      return !seenFingerprints.has(fp) && !seenFingerprints.has(`${cleanSubj}::${topName}::${conceptName}::${q.id}`);
+    });
+
+    if (unseen.length > 0) {
+      const pick = unseen[Math.abs(facetIndex) % unseen.length];
+      return {
+        ...pick.q,
+        subject: regSubj.name,
+        topic: pick.topName,
+        concept: pick.conceptName,
+        verifiedReference: pick.q,
+        semanticFingerprint: `reg_${pick.q.id}`,
+        structuralFingerprint: `${pick.q.format || 'Theory'}_${pick.q.bloomLevel || 'Understanding'}`,
+        isSynthesizedFacet: false
+      };
     }
   }
 
-  let facetData = null;
-
-  switch (effectiveFacet) {
-    case 0: // Core Theory & Governing Invariant
-      facetData = {
-        format: 'Theory',
-        bloomLevel: 'Understanding',
-        questionText: `In the study of ${cleanTop}, what fundamental principle defines the theoretical basis and operational behavior of ${cleanC}${cycleTag}?`,
-        options: [
-          `It defines deterministic transfer functions and boundary relationships governing system behavior for ${cleanC}`,
-          `It assumes static open-loop behavior with non-responsive operational thresholds`,
-          `It requires an unbounded external energy or clock source to sustain nominal steady-state operation`,
-          `It relies on uncalibrated empirical approximations that omit primary transfer parameters`
-        ],
-        correctIndex: 0,
-        modelAnswer: `The operational behavior of ${cleanC} in ${cleanTop} is governed by formal transfer functions and boundary relationships that determine steady-state and dynamic system response.`,
-        explanation: `Option A is correct: rigorous analysis of ${cleanC} establishes mathematical transfer functions and boundary constraints governing system response. Options B, C, and D describe invalid assumptions such as non-responsive open loops, unbounded energy dependencies, or uncalibrated omissions.`,
-        hints: [
-          `Consider the formal theoretical definition and governing equations of ${cleanC} in ${cleanTop}.`,
-          `Examine how ${cleanC} relates input driving forces to steady-state output variables.`,
-          `Recall how transfer functions and boundary constraints characterize deterministic system response.`,
-          `Analyze the deterministic transfer relationships and boundary conditions that govern ${cleanC}.`
-        ],
-        numericalDetails: null,
-        diagramSvg: null
-      };
-      break;
-
-    case 1: // Quantitative Numerical Problem
-      const baseVal = 20 * cycle;
-      const factor = 1.5;
-      const resultVal = +(baseVal * factor).toFixed(2);
-      facetData = {
-        format: 'Numerical',
-        bloomLevel: 'Application',
-        questionText: `Under nominal operating conditions in ${cleanTop}, quantitative evaluation of ${cleanC} requires scaling an input baseline of ${baseVal} units by a transfer coefficient factor of ${factor}. Calculate the resulting steady-state response output${cycleTag}.`,
-        numericalDetails: {
-          formula: `Output = Baseline * ScalingFactor = ${baseVal} * ${factor} = ${resultVal} units`,
-          givenParameters: { 'Baseline': `${baseVal} units`, 'Transfer Factor': `${factor}` },
-          stepByStep: `1. Identify input baseline = ${baseVal} units. 2. Multiply by factor ${factor}: ${baseVal} * ${factor} = ${resultVal} units.`,
-          unit: 'units',
-          calculatedValue: resultVal
-        },
-        options: [
-          `${resultVal} units`,
-          `${(baseVal / factor).toFixed(2)} units`,
-          `${(resultVal * 1.5).toFixed(2)} units`,
-          `${(baseVal + factor).toFixed(2)} units`
-        ],
-        correctIndex: 0,
-        modelAnswer: `The resulting steady-state response is ${resultVal} units, computed directly by multiplying the baseline ${baseVal} units by the transfer factor ${factor}.`,
-        explanation: `Option A is correct: direct substitution into the governing transfer equation yields ${baseVal} * ${factor} = ${resultVal} units. The other options result from division, incorrect scaling, or simple addition.`,
-        hints: [
-          `Identify the base value and scaling factor given in the problem statement.`,
-          `Formulate the relationship: Output = Baseline * ScalingFactor.`,
-          `Compute the product: ${baseVal} multiplied by ${factor}.`,
-          `Calculate ${baseVal} * ${factor} = ${resultVal} units.`
-        ],
-        diagramSvg: null
-      };
-      break;
-
-    case 2: // Architectural / Structural Schematic Diagram
-      facetData = {
-        format: 'Diagram',
-        bloomLevel: 'Analysis',
-        questionText: `Refer to the functional block schematic for ${cleanC} in ${cleanTop}${cycleTag}. What functional element coordinates closed-loop stability across the primary signal path?`,
-        diagramSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 180" class="w-full h-auto max-w-[500px]">
-  <rect width="540" height="180" rx="10" fill="#FFFDF8" stroke="#E2D3A7" stroke-width="2"/>
-  <rect x="30" y="55" width="100" height="60" rx="8" fill="#EBF8FF" stroke="#3182CE" stroke-width="2"/>
-  <text x="80" y="90" font-family="sans-serif" font-size="11" font-weight="bold" fill="#2B6CB0" text-anchor="middle">Input Reference</text>
-  <line x1="130" y1="85" x2="190" y2="85" stroke="#4A5568" stroke-width="2" marker-end="url(#arrow)"/>
-  <rect x="190" y="45" width="150" height="80" rx="8" fill="#FEFCBF" stroke="#B7791F" stroke-width="2"/>
-  <text x="265" y="82" font-family="sans-serif" font-size="11" font-weight="bold" fill="#744210" text-anchor="middle">${cleanC.slice(0, 18)}</text>
-  <text x="265" y="100" font-family="sans-serif" font-size="9" fill="#975A16" text-anchor="middle">Core Processing Node</text>
-  <line x1="340" y1="85" x2="400" y2="85" stroke="#4A5568" stroke-width="2"/>
-  <rect x="400" y="55" width="110" height="60" rx="8" fill="#E6FFFA" stroke="#319795" stroke-width="2"/>
-  <text x="455" y="90" font-family="sans-serif" font-size="11" font-weight="bold" fill="#234E52" text-anchor="middle">Output State</text>
-  <path d="M 455 115 V 150 H 265 V 125" fill="none" stroke="#C53030" stroke-width="2" stroke-dasharray="4"/>
-  <text x="360" y="165" font-family="sans-serif" font-size="10" font-weight="bold" fill="#C53030">Feedback Compensation Loop</text>
-</svg>`,
-        diagramCaption: `Functional block schematic illustrating ${cleanC} with closed-loop feedback compensation in ${cleanTop}.`,
-        options: [
-          `The feedback compensation loop connecting output telemetry back to the core processing node of ${cleanC}`,
-          `An open auxiliary vent that discards reference inputs without processing`,
-          `A static casing ground with zero electrical or algorithmic coupling to the state variables`,
-          `A free-running clock that bypasses all control interfaces`
-        ],
-        correctIndex: 0,
-        modelAnswer: `Closed-loop stability is coordinated by the feedback compensation loop, which dynamically compares output state telemetry against reference inputs to modulate ${cleanC}.`,
-        explanation: `Option A is correct: the feedback compensation loop provides the essential error-correcting signal path required for stable operation of ${cleanC}. The other options represent disconnected or non-functional structural features.`,
-        hints: [
-          `Examine the dashed pathway in the schematic below the main processing node.`,
-          `Notice how signal telemetry is routed from the output back to the processing block.`,
-          `Identify the control component responsible for maintaining closed-loop stability.`,
-          `Identify the specific feedback routing that stabilizes signal processing.`
-        ],
-        numericalDetails: null
-      };
-      break;
-
-    case 3: // Characteristic Curve / Waveform / Frequency Response Plot
-      facetData = {
-        format: 'Graph',
-        bloomLevel: 'Analysis',
-        questionText: `Examine the characteristic response plot for ${cleanC} across its operating envelope in ${cleanTop}${cycleTag}. What behavioral regime is observed as excitation exceeds the linear threshold?`,
-        diagramSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 200" class="w-full h-auto max-w-[500px]">
-  <rect width="520" height="200" rx="10" fill="#FFFDF8" stroke="#E2D3A7" stroke-width="2"/>
-  <line x1="60" y1="160" x2="480" y2="160" stroke="#4A5568" stroke-width="2"/>
-  <line x1="60" y1="160" x2="60" y2="30" stroke="#4A5568" stroke-width="2"/>
-  <text x="270" y="190" font-family="sans-serif" font-size="11" fill="#4A5568" text-anchor="middle">Input Excitation / Parameter Drive</text>
-  <text x="25" y="95" font-family="sans-serif" font-size="11" fill="#4A5568" text-anchor="middle" transform="rotate(-90 25 95)">Response Magnitude</text>
-  <line x1="240" y1="160" x2="240" y2="40" stroke="#E53E3E" stroke-width="1.5" stroke-dasharray="4"/>
-  <text x="240" y="25" font-family="sans-serif" font-size="10" font-weight="bold" fill="#E53E3E" text-anchor="middle">Critical Threshold</text>
-  <path d="M 60 160 L 240 80 Q 320 60 460 55" fill="none" stroke="#2B6CB0" stroke-width="3"/>
-  <text x="140" y="110" font-family="sans-serif" font-size="10" fill="#2B6CB0" font-weight="bold">Linear Region</text>
-  <text x="360" y="50" font-family="sans-serif" font-size="10" fill="#2B6CB0" font-weight="bold">Saturation Plateau</text>
-</svg>`,
-        diagramCaption: `Characteristic response profile showing transition from linear operation into saturation plateau for ${cleanC}.`,
-        options: [
-          `The response transitions smoothly from a linear proportionality zone into an asymptotic saturation plateau`,
-          `The response exhibits discontinuous divergence toward positive infinity without bound`,
-          `The response abruptly collapses to zero immediately upon reaching the threshold`,
-          `The response reverses phase by 180 degrees and oscillates randomly`
-        ],
-        correctIndex: 0,
-        modelAnswer: `Beyond the critical threshold, ${cleanC} transitions from linear proportionality into an asymptotic saturation plateau due to physical or mathematical capacity limits.`,
-        explanation: `Option A is correct: the response curve clearly demonstrates linear growth followed by soft knee curvature into a bounded saturation plateau. The alternative choices describe unphysical unbounded divergence, instantaneous collapse, or erratic phase flips.`,
-        hints: [
-          `Observe the curve behavior to the right of the vertical red dashed threshold line.`,
-          `Notice how the slope flattens out rather than continuing to climb indefinitely.`,
-          `Identify the term for a bounded region where increases in excitation produce minimal additional output.`,
-          `Observe that the output levels off into a plateau beyond the critical threshold.`
-        ],
-        numericalDetails: null
-      };
-      break;
-
-    case 4: // Diagnostic Scenario / Failure Analysis
-      facetData = {
-        format: 'Scenario',
-        bloomLevel: 'Evaluation',
-        questionText: `During production operation of ${cleanC} in ${cleanTop}, automated telemetry registers an anomalous 40% performance drop under peak load. Diagnostic traces show parameter saturation at the primary interface. What is the standard engineering corrective protocol${cycleTag}?`,
-        options: [
-          `Apply dynamic throttling or rate scaling to bring excitation back within the calibrated linear margin of ${cleanC}`,
-          `Immediately disable all system telemetry and warning alarms to suppress error logs`,
-          `Increase external excitation by 300% to force the saturated boundary into thermal breakdown`,
-          `Replace the deterministic algorithm with an unseeded pseudorandom generator`
-        ],
-        correctIndex: 0,
-        modelAnswer: `The proper corrective action is applying dynamic throttling or capacity re-scaling to restore the operating point of ${cleanC} into its calibrated linear headroom.`,
-        explanation: `Option A is correct: when an interface saturates, reducing drive or scaling capacity prevents clipping and restores nominal control. The other options either suppress monitoring, risk destructive failure, or introduce uncontrolled randomness.`,
-        hints: [
-          `Identify the root cause from telemetry: interface parameter saturation under peak load.`,
-          `Determine how to relieve saturation without shutting down the entire system.`,
-          `Consider standard capacity management and throttling strategies.`,
-          `Focus on throttling or rate scaling to bring operating variables back within linear margins.`
-        ],
-        numericalDetails: null,
-        diagramSvg: null
-      };
-      break;
-
-    case 5: // Comparative Trade-off Analysis
-      facetData = {
-        format: 'Comparison',
-        bloomLevel: 'Analysis',
-        questionText: `When comparing ${cleanC} against conventional alternative architectures in ${cleanTop}, what primary technical trade-off characterizes its deployment${cycleTag}?`,
-        options: [
-          `Significantly higher precision and deterministic boundary handling in exchange for moderate structural or computational overhead`,
-          `Zero resource utilization combined with complete loss of operational capability`,
-          `Infinite execution throughput achieved by discarding all input validation`,
-          `Total incompatibility with standard physical environments and communication interfaces`
-        ],
-        correctIndex: 0,
-        modelAnswer: `Deploying ${cleanC} in ${cleanTop} delivers superior deterministic control and boundary robustness, with the corresponding trade-off of requiring greater computational or implementation resources.`,
-        explanation: `Option A is correct: advanced techniques like ${cleanC} trade moderate architectural complexity for enhanced precision and stability. The distractors describe impossible zero-resource systems or catastrophic failures.`,
-        hints: [
-          `Compare the advantages of ${cleanC} with simpler baseline approaches.`,
-          `Think about the engineering cost required to achieve higher precision.`,
-          `Recall that increased precision and robust control typically require additional structural overhead.`,
-          `Consider the balance between higher deterministic accuracy and structural implementation overhead.`
-        ],
-        numericalDetails: null,
-        diagramSvg: null
-      };
-      break;
-
-    case 6: // Analytical Derivation & Domain Governing Invariant
-      if (isComm) {
-        facetData = {
-          format: 'Theory',
-          bloomLevel: 'Analysis',
-          questionText: `From first principles in ${cleanTop}, what fundamental relationship dictates the spectral efficiency and channel transmission limits for ${cleanC}${cycleTag}?`,
-          options: [
-            `The channel capacity and bandwidth trade-off governed by SNR and spectral pulse confinement for ${cleanC}`,
-            `The postulate that baseband signals radiate with maximum efficiency without carrier translation`,
-            `The assumption that communication channels exhibit zero thermal noise and infinite dynamic range`,
-            `The condition that pulse shaping filter response produces unbounded adjacent-channel spectral splatter`
-          ],
-          correctIndex: 0,
-          modelAnswer: `In Communication Engineering, ${cleanC} is governed by the fundamental trade-off between occupied RF bandwidth, symbol modulation order, and signal-to-noise ratio bounding maximum channel capacity.`,
-          explanation: `Option A is correct: digital and analog communications operate under strict spectral efficiency and SNR bounds dictated by Shannon and Nyquist theorems. Options B, C, and D state physical impossibilities regarding antenna radiation, noise absence, or spectral containment.`,
-          hints: [
-            `Recall how channel bandwidth, SNR, and modulation schemes determine achievable transmission rates.`,
-            `Consider why pulse shaping is required to constrain out-of-band spectral sidelobes.`,
-            `Think about fundamental limits established by Shannon and Nyquist for noisy channels.`,
-            `Analyze the trade-off between occupied bandwidth, SNR, and spectral pulse confinement.`
-          ],
-          numericalDetails: null,
-          diagramSvg: null
-        };
-      } else if (isCS) {
-        facetData = {
-          format: 'Theory',
-          bloomLevel: 'Analysis',
-          questionText: `From algorithmic complexity principles in ${cleanTop}, what governing recurrence relation or structural invariant establishes the computational bounds for ${cleanC}${cycleTag}?`,
-          options: [
-            `The state transition invariant bounding worst-case asymptotic time and memory space complexity for ${cleanC}`,
-            `The assumption that recursive calls terminate in zero CPU clock cycles without stack frame allocation`,
-            `The condition that arbitrary unsorted sequences can be searched and sorted in O(1) deterministic steps`,
-            `The postulate that hash collisions and pointer dereferences resolve instantaneously without memory access`
-          ],
-          correctIndex: 0,
-          modelAnswer: `In Computer Science, ${cleanC} is governed by algorithmic invariants and recurrence relations that bound asymptotic time and space complexity across input scales.`,
-          explanation: `Option A is correct: rigorous computational analysis relies on structural invariants and recurrence relations to prove correctness and complexity bounds. Options B, C, and D describe impossible computing paradigms.`,
-          hints: [
-            `Consider how invariant state assertions prove correctness across iterations or recursive steps.`,
-            `Think about asymptotic time complexity and memory space bounds for ${cleanC}.`,
-            `Recall how recurrence relations model algorithmic step counts.`,
-            `Formulate the state transition invariant bounding worst-case asymptotic complexity.`
-          ],
-          numericalDetails: null,
-          diagramSvg: null
-        };
-      } else if (isControl) {
-        facetData = {
-          format: 'Theory',
-          bloomLevel: 'Analysis',
-          questionText: `From linear system dynamics in ${cleanTop}, what frequency-domain or state-space formulation dictates the stability bounds of ${cleanC}${cycleTag}?`,
-          options: [
-            `The closed-loop characteristic equation whose roots and poles must strictly lie in the open left-half complex s-plane for ${cleanC}`,
-            `The postulate that unstable right-half plane poles spontaneously cancel without feedback compensation`,
-            `The assumption that open-loop forward gain can be increased to infinity without reducing phase margin`,
-            `The requirement that sensor delay must strictly equal the resonant oscillation frequency`
-          ],
-          correctIndex: 0,
-          modelAnswer: `In Control Systems, ${cleanC} is governed by closed-loop pole locations: stability strictly requires all characteristic roots to reside in the open left-half s-plane.`,
-          explanation: `Option A is correct: bounded-input bounded-output (BIBO) stability requires characteristic poles strictly in the open left-half complex s-plane. Options B, C, and D violate linear control theory.`,
-          hints: [
-            `Recall the definition of BIBO stability and where closed-loop transfer poles must lie.`,
-            `Examine the roots of the characteristic equation 1 + G(s)H(s) = 0.`,
-            `Notice how positive real pole parts cause exponential divergence.`,
-            `Conclude that all characteristic poles must strictly reside in the open left-half s-plane.`
-          ],
-          numericalDetails: null,
-          diagramSvg: null
-        };
-      } else {
-        facetData = {
-          format: 'Derivation',
-          bloomLevel: 'Analysis',
-          questionText: `From first analytical principles in ${cleanTop}, what foundational physical rate equation establishes the governing formulation for ${cleanC}${cycleTag}?`,
-          options: [
-            `The differential rate balance: rate of accumulation equals net transport flux across boundaries plus internal generation`,
-            `The assumption that convective flow rates remain invariant regardless of concentration gradients or temperature changes`,
-            `The condition that fluid viscosity and interfacial mass transfer coefficients scale inversely with local turbulence intensity`,
-            `The approximation that all system energy is irreversibly radiated as high-frequency acoustic waves`
-          ],
-          correctIndex: 0,
-          modelAnswer: `The governing relationships of ${cleanC} derive directly from the general differential continuum balance (Accumulation = Inflow - Outflow + Generation) across the defined domain boundary.`,
-          explanation: `Option A is correct: physical and thermal transport laws are universally derived by applying rate conservation principles across a differential control domain. Options B, C, and D violate fundamental physics or mathematics.`,
-          hints: [
-            `Recall how continuum or state-space equations are formulated from control volumes.`,
-            `Identify the standard rate equation relating accumulation, transport, and generation.`,
-            `Consider how boundaries shape the resulting differential equations.`,
-            `Formulate the differential rate balance across the control domain.`
-          ],
-          numericalDetails: null,
-          diagramSvg: null
-        };
-      }
-      break;
-
-    case 7: // Design Parameter Sizing & Invariant Capacity Calculation
-      const reqThroughput = 120 * cycle;
-      const marginFactor = 1.25;
-      const designedCap = Math.round(reqThroughput * marginFactor);
-      facetData = {
-        format: 'Numerical',
-        bloomLevel: 'Application',
-        questionText: `An engineer is designing a production system for ${cleanC} in ${cleanTop}. The required continuous throughput is ${reqThroughput} units/s. Applying an engineering safety margin factor of ${marginFactor}, what is the minimum required design capacity${cycleTag}?`,
-        numericalDetails: {
-          formula: `RequiredCapacity = PeakThroughput * MarginFactor = ${reqThroughput} * ${marginFactor} = ${designedCap} units/s`,
-          givenParameters: { 'Throughput': `${reqThroughput} units/s`, 'Safety Factor': `${marginFactor}` },
-          stepByStep: `1. Identify required throughput = ${reqThroughput} units/s. 2. Multiply by safety margin factor ${marginFactor}: ${reqThroughput} * ${marginFactor} = ${designedCap} units/s.`,
-          unit: 'units/s',
-          calculatedValue: designedCap
-        },
-        options: [
-          `${designedCap} units/s`,
-          `${reqThroughput} units/s`,
-          `${Math.round(designedCap * 1.3)} units/s`,
-          `${Math.round(reqThroughput / marginFactor)} units/s`
-        ],
-        correctIndex: 0,
-        modelAnswer: `The minimum required design capacity is ${designedCap} units/s, calculated as ${reqThroughput} units/s * ${marginFactor}.`,
-        explanation: `Option A is correct: standard design sizing incorporates safety margins by direct multiplication: ${reqThroughput} * ${marginFactor} = ${designedCap} units/s. Option B omits the safety margin, while Option D erroneously divides by it.`,
-        hints: [
-          `Identify the base throughput and the safety margin factor.`,
-          `Multiply the base throughput by the safety margin factor to ensure adequate headroom.`,
-          `Compute ${reqThroughput} multiplied by ${marginFactor}.`,
-          `Multiply the required throughput by the safety margin factor to find the minimum design capacity.`
-        ],
-        diagramSvg: null
-      };
-      break;
-
-    case 8: // Edge Case, Extreme Condition & Boundary Limits
-      if (isComm) {
-        facetData = {
-          format: 'Theory',
-          bloomLevel: 'Evaluation',
-          questionText: `What operational failure mode occurs if ${cleanC} in ${cleanTop} is driven beyond its physical dynamic range or bandwidth threshold under extreme overdrive${cycleTag}?`,
-          options: [
-            `Severe non-linear amplifier clipping and harmonic distortion leading to adjacent channel spectral regrowth and constellation dispersion`,
-            `Spontaneous elimination of all thermal noise floor enabling infinite symbol transmission rates`,
-            `Complete instantaneous disappearance of all electromagnetic attenuation across free space`,
-            `Zero measurable change in RF constellation states regardless of overdrive magnitude`
-          ],
-          correctIndex: 0,
-          modelAnswer: `Overdriving ${cleanC} induces severe non-linear clipping, intermodulation distortion, and adjacent channel spectral splatter.`,
-          explanation: `Option A is correct: non-linear overdrive in RF communications compresses amplifiers, producing AM-to-AM/AM-to-PM distortion and spectral regrowth. The other options describe impossible physical scenarios.`,
-          hints: [
-            `Consider what happens when an RF power amplifier or mixer is driven into deep saturation.`,
-            `Think about non-linear distortion, intermodulation products, and adjacent channel interference.`,
-            `Recall how non-linear distortion spreads the signal spectrum beyond its allocated channel.`,
-            `Examine how non-linear clipping produces constellation dispersion and spectral regrowth.`
-          ],
-          numericalDetails: null,
-          diagramSvg: null
-        };
-      } else if (isCS) {
-        facetData = {
-          format: 'Theory',
-          bloomLevel: 'Evaluation',
-          questionText: `What operational failure mode occurs if ${cleanC} in ${cleanTop} exceeds memory boundaries or recursion depth limits under extreme execution load${cycleTag}?`,
-          options: [
-            `Unchecked stack overflow, buffer overflow, or thrashing due to memory exhaustion across execution threads`,
-            `Spontaneous execution of all pending instructions in zero CPU clock cycles`,
-            `Automatic transformation of unstructured data into sorted AVL trees without processor instruction cycles`,
-            `Zero effect on system performance regardless of input scale divergence`
-          ],
-          correctIndex: 0,
-          modelAnswer: `Exceeding depth limits in ${cleanC} precipitates stack exhaustion, cache thrashing, and unhandled memory overflow exceptions.`,
-          explanation: `Option A is correct: exceeding recursion or memory thresholds causes stack overflow, paging thrash, and thread crashes. Options B, C, and D are computationally absurd.`,
-          hints: [
-            `Consider how operating systems and runtimes handle unbounded recursion or heap allocation.`,
-            `Think about call stack memory limits and page fault thrashing.`,
-            `Recall typical exceptions raised upon resource exhaustion (e.g., StackOverflowError).`,
-            `Focus on stack overflow, memory exhaustion, and thread termination.`
-          ],
-          numericalDetails: null,
-          diagramSvg: null
-        };
-      } else {
-        facetData = {
-          format: 'Theory',
-          bloomLevel: 'Evaluation',
-          questionText: `What failure mode occurs if ${cleanC} in ${cleanTop} is driven beyond its physical or computational stability threshold under extreme excitation${cycleTag}?`,
-          options: [
-            `Severe non-linear clipping and state-variable saturation leading to loss of phase margin and divergent instability`,
-            `Spontaneous recovery with instantaneous reversal of all entropy generation`,
-            `Complete immunity to external forces with infinite damping across all frequencies`,
-            `Zero change in system metrics regardless of the magnitude of external excitation`
-          ],
-          correctIndex: 0,
-          modelAnswer: `Driving ${cleanC} beyond its stability limits triggers severe non-linear clipping, phase margin degradation, and catastrophic open-loop divergence.`,
-          explanation: `Option A is correct: extreme overdrive in dynamic systems induces non-linear saturation, harmonic distortion, and loss of phase margin, precipitating divergence. The remaining options describe impossible physical phenomena.`,
-          hints: [
-            `Consider what happens when a physical or computational amplifier is driven beyond its dynamic range.`,
-            `Think about the consequences of state saturation on feedback loops.`,
-            `Recall that saturation erodes phase margins, causing instability or divergence.`,
-            `Examine how parameter saturation and loss of margin precipitate open-loop instability.`
-          ],
-          numericalDetails: null,
-          diagramSvg: null
-        };
-      }
-      break;
-
-    case 9: // Industrial Standards, Compliance & Protocol Implementation
-    default:
-      facetData = {
-        format: 'Theory',
-        bloomLevel: 'Application',
-        questionText: `In professional industrial deployment of ${cleanC} in ${cleanTop}, what engineering practice ensures verification against industry quality and compliance standards${cycleTag}?`,
-        options: [
-          `Deploying traceable calibration instrumentation, automated safety interlocks, and regression test suites aligned with regulatory specifications`,
-          `Eliminating formal testing and operating exclusively on unmonitored subjective estimates`,
-          `Relying on deprecated open-loop sensors installed without shielding or isolation`,
-          `Bypassing all safety interlocks to maximize unverified execution speed`
-        ],
-        correctIndex: 0,
-        modelAnswer: `Industrial compliance requires calibrated instrumentation, automated watchdog fail-safes, and documented regression testing matching relevant industry standards.`,
-        explanation: `Option A is correct: rigorous engineering practice mandates calibrated sensors, automated fail-safes, and standards-compliant verification. Options B, C, and D violate basic industrial safety and quality principles.`,
-        hints: [
-          `Consider the regulatory and quality assurance requirements for deploying ${cleanC} in enterprise environments.`,
-          `Think about the role of calibration, interlocks, and automated testing.`,
-          `Recall standard compliance frameworks (e.g., ISO, IEEE, OSHA).`,
-          `Focus on calibrated instrumentation, automated watchdog fail-safes, and standardized test suites.`
-        ],
-        numericalDetails: null,
-        diagramSvg: null
-      };
-      break;
-  }
-
-  const generatedId = `q_facet_${effectiveFacet}_${normalizeString(cleanC).slice(0, 8)}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-
   return {
-    id: generatedId,
-    questionText: facetData.questionText,
-    verifiedReference: null,
-    format: facetData.format,
-    bloomLevel: facetData.bloomLevel,
-    options: facetData.options,
-    correctIndex: facetData.correctIndex,
-    modelAnswer: facetData.modelAnswer,
-    explanation: facetData.explanation,
-    hints: facetData.hints,
-    expectedKeywords: [cleanTop.toLowerCase(), cleanC.toLowerCase(), 'analysis', 'stability', 'governing formulation'],
-    rubric: {
-      'Technical Articulation': '50% for core operational principle',
-      'Analytical Validation': '50% for governing relations and boundary conditions'
-    },
-    numericalDetails: facetData.numericalDetails,
-    diagramSvg: facetData.diagramSvg,
-    diagramCaption: facetData.diagramCaption || null,
-    semanticFingerprint: `facet_${effectiveFacet}_${cleanTop.toLowerCase()}_${cleanC.toLowerCase()}_${facetData.questionText.slice(0, 50)}_${facetData.questionText.slice(-30)}`,
-    structuralFingerprint: `${facetData.format}_${facetData.bloomLevel}_${effectiveFacet}`,
-    isSynthesizedFacet: true,
-    facetIndex: effectiveFacet
+    id: `q_exhausted_${Date.now()}`,
+    valid: false,
+    error: 'INSUFFICIENT_QUESTION_DIVERSITY',
+    message: `No additional unique validated concepts available for "${cleanSubj || 'Subject'} -> ${cleanTop || 'Topic'}" without repeating questions or using generic templates.`,
+    questionText: '',
+    verifiedReference: null
   };
 }
 
@@ -3512,6 +3514,7 @@ export function resolveAcademicContext(inputContext = {}) {
     topicId: matchedTopicKey || (registeredTopic ? normalizeString(registeredTopic.name).replace(/\s+/g, '_') : 'custom_topic'),
     canonicalTopicId: matchedTopicKey || (registeredTopic ? normalizeString(registeredTopic.name).replace(/\s+/g, '_') : 'custom_topic'),
     topic: finalTopicName,
+    requestedTopic: resolvedTopicName || finalTopicName,
     conceptId: matchedConceptKey || (registeredConcept ? normalizeString(registeredConcept.name).replace(/\s+/g, '_') : 'custom_concept'),
     concept: finalConceptName,
     learningObjective: (() => {
@@ -3981,37 +3984,61 @@ function synthesizeCustomGroundedPackage({ subjectName, topic, concept, plannedF
   if (hasSourceEvidence) {
     const conceptTokens = cleanC.toLowerCase().split(/\s+/).filter(w => w.length > 3);
     const matchingSentences = sentences.filter(s => conceptTokens.some(t => s.toLowerCase().includes(t)));
-    const targetSentence = (matchingSentences.length > 0
+    let targetSentence = (matchingSentences.length > 0
       ? matchingSentences[idx % matchingSentences.length]
       : sentences[idx % sentences.length]
     ).replace(/\s+/g, ' ').trim();
+
+    if (sentences.length === 1 && idx > 0) {
+      const subClauses = targetSentence.split(/\s+(?:while|whereas|because|thereby|and)\s+/i).map(s => s.trim()).filter(s => s.length > 18);
+      if (subClauses.length > 1) {
+        targetSentence = subClauses[idx % subClauses.length];
+      }
+    }
 
     const shortClaim = targetSentence.length > 170 ? targetSentence.slice(0, 167).trim() + '...' : targetSentence;
     const altSentence = sentences.find(s => s !== targetSentence);
 
     // Extract key technical phrase around verbs (prevents / governs / requires / determines / produces / increases / reduces / uses)
-    const clauseMatch = targetSentence.match(/\b(prevents?|governs?|requires?|determines?|produces?|increases?|reduces?|maintains?|transfers?|enables?|causes?|occurs?\s+when)\s+([^.,;]+)/i);
-    const keyClause = clauseMatch ? `${clauseMatch[1]} ${clauseMatch[2]}`.trim() : shortClaim;
-    const shortClause = keyClause.length > 110 ? keyClause.slice(0, 107).trim() + '...' : keyClause;
+    const clauseMatch = targetSentence.match(/\b(prevents?|governs?|requires?|determines?|produces?|increases?|reduces?|maintains?|maintaining|preventing|transfers?|enables?|causes?|achieves?|captures?|occurs?\s+when)\s+([^.,;]+)/i);
+    const rawClause = clauseMatch ? `${clauseMatch[1]} ${clauseMatch[2]}`.trim() : shortClaim;
+    const keyClause = rawClause.length > 110 ? rawClause.slice(0, 107).trim() + '...' : rawClause;
+    const shortClause = keyClause;
 
     // Extract significant technical noun tokens from the evidence for plausible contrast distractors
     const techWords = Array.from(new Set(
       (targetSentence.match(/\b[a-zA-Z][a-zA-Z0-9\-/]{3,}\b/g) || [])
-        .filter(w => !/^(that|this|with|from|when|where|which|while|into|prior|minimum|maximum|duration|because|through|under|during|between|about|their|these|those|system|must|remain)$/i.test(w))
+        .filter(w => !/^(that|this|with|from|when|where|which|while|into|prior|minimum|maximum|duration|because|through|under|during|between|about|their|these|those|system|must|remain|based|across|within)$/i.test(w))
     ));
     const anchor1 = techWords[0] || focusTerm;
     const anchor2 = techWords[1] || techWords[0] || cleanT;
+    const anchor3 = techWords[2] || anchor2;
 
-    const questionText = isSameFocus
-      ? `Based on the course reference for ${cleanT}, why does ${anchor1} play a critical role: "${shortClaim}"?`
-      : `Regarding ${cleanC} in ${cleanT}, what condition or mechanism is established by the technical reference: "${shortClaim}"?`;
+    const docPromptVariants = [
+      isSameFocus
+        ? `In ${cleanT}, how do ${anchor1} and ${anchor2} interact to govern system behavior and performance?`
+        : `Regarding ${cleanC} in ${cleanT}, how do ${anchor1} and ${anchor2} govern the observed operating mechanism?`,
+      `Which operational constraint involving ${anchor1} and ${anchor2} must hold for ${focusTerm} in ${cleanT}?`,
+      `When analyzing ${focusTerm} within ${cleanT}, what behavior arises from the relationship connecting ${anchor1}, ${anchor2}, and ${anchor3}?`,
+      `In ${cleanT} (${cleanC}), what technical condition on ${anchor1} distinguishes valid operation involving ${anchor2} from failure or miscalibration?`
+    ];
+    const questionText = docPromptVariants[idx % docPromptVariants.length];
 
-    const correctOpt = `It ${shortClause.replace(/^(is|are|was|were)\s+/i, 'operates such that ')}`;
-    const distractor1 = `It removes the constraint on ${anchor1} so that ${anchor2} varies arbitrarily with zero stability impact`;
+    const normalizedVerb = clauseMatch
+      ? `It ${shortClause.replace(/^preventing\b/i, 'prevents').replace(/^maintaining\b/i, 'maintains').replace(/^(is|are|was|were)\s+/i, 'operates such that ')}`
+      : `${shortClause.charAt(0).toUpperCase()}${shortClause.slice(1)}`;
+    const correctOpt = normalizedVerb;
+    const distractor1 = idx % 2 === 0
+      ? `It decouples ${anchor1} completely from ${anchor2} so operating parameters fluctuate randomly`
+      : `Disabling ${anchor1} improves steady efficiency without affecting ${anchor2}`;
     const distractor2 = altSentence
-      ? `It directly contradicts the boundary requirement by enforcing continuous steady saturation independent of ${anchor1}`
-      : `It operates independently of ${anchor1} because ${anchor2} eliminates transient coupling across the system`;
-    const distractor3 = `It replaces the dependence on ${anchor1} with an uncontrolled reverse threshold in ${cleanT}`;
+      ? `It forces steady uncoupled saturation completely independent of ${anchor1} and ${anchor2}`
+      : (idx % 2 === 0
+        ? `It eliminates transient coupling between ${anchor1} and ${anchor2}`
+        : `Nominal performance requires maximizing deviation between ${anchor1} and ${anchor2}`);
+    const distractor3 = idx % 2 === 0
+      ? `It replaces dependence on ${anchor1} with an uncontrolled reverse threshold in ${cleanT}`
+      : `Unbounded increases in ${anchor2} eliminate structural dependence on ${anchor1}`;
 
     const options = [correctOpt, distractor1, distractor2, distractor3].map(o => o.charAt(0).toUpperCase() + o.slice(1));
     return {
@@ -4046,6 +4073,14 @@ function synthesizeCustomGroundedPackage({ subjectName, topic, concept, plannedF
   const isQuantumOrSupercond = /superconduct|meissner|cooper pair|flux quantiz|josephson/i.test(combined);
   const isNeuroOrBio = /neuro|synap|biophys|enzyme|protein|genetic|membrane|cell/i.test(combined);
 
+  const isAero = /supersonic|hypersonic|oblique shock|prandtl|aerodynamic|shock polar|wedge shock|mach/i.test(combined);
+  const isFluid = /boundary layer|fluid|viscosity|turbulent|laminar|navier|reynolds|pressure gradient/i.test(combined);
+  const isNanotech = /nanotub|graphene|chiral|fullerene|quantum dot|nanomaterial|nanotechnolog|bandgap/i.test(combined);
+  const isDistributed = /paxos|raft|consensus|quorum|leader election|byzantine|replicated log/i.test(combined);
+  const isQuantumInfo = /quantum (?:information|teleport|comput|fourier)|shor|entangl|bell state|qubit|period finding|grover/i.test(combined) && !/photonics|grating/i.test(combined);
+  const isSolarMPPT = /photovoltaic|mppt|maximum power point|perturb and observe|solar cell|irradiance/i.test(combined);
+  const isAstroIsotope = /astrochem|exoplanet|isotope|deuterium|fractionation|rayleigh distillation/i.test(combined);
+
   let qText = '';
   let opts = [];
   let modelAnswer = '';
@@ -4054,7 +4089,145 @@ function synthesizeCustomGroundedPackage({ subjectName, topic, concept, plannedF
   let expectedKeywords = [cleanT.toLowerCase()];
   if (!isSameFocus) expectedKeywords.push(cleanC.toLowerCase());
 
-  if (isHydro) {
+  if (isQuantumInfo) {
+    if (/shor|fourier|period/i.test(combined)) {
+      qText = `In Shor's quantum factoring algorithm (${cleanT}), why is the ${focusTerm} critical after modular exponentiation f(x) = a^x mod N?`;
+      opts = [
+        `The Quantum Fourier Transform constructively interferes periodic peaks spaced by r to extract the hidden modular period with polynomial gate complexity O((log N)^2)`,
+        `The Quantum Fourier Transform brute-forces all N classical divisors simultaneously in a single measurement shot without entanglement`,
+        `The Quantum Fourier Transform collapses qubit superposition permanently into thermal equilibrium prior to modular exponentiation`,
+        `The Quantum Fourier Transform eliminates the need for continued-fraction post-processing on measured registers`
+      ];
+      modelAnswer = `Evaluating modular exponentiation creates a periodic superposition with period r. Applying the QFT maps phase periodicity in the input register into sharp interference peaks near multiples of 2^n / r, enabling continued-fraction classical extraction of period r and prime factors of N.`;
+      explanation = `Option A is correct: QFT amplifies amplitudes at k ≈ s * (2^n / r) via constructive interference so continued fractions recover the period r efficiently.`;
+      hints = [
+        `Recall how modular exponentiation entangles input x with periodic output f(x) = a^x mod N.`,
+        `Because measuring the second register leaves a periodic comb of states separated by period r, direct measurement gives a random phase offset.`,
+        `The QFT converts translation-invariant periodic amplitudes into peaked probability spikes proportional to 1/r in the frequency basis.`,
+        `Extract period r from peak location k / 2^n using continued fractions, then compute gcd(a^(r/2) ± 1, N).`
+      ];
+      expectedKeywords.push('quantum fourier transform', 'period', 'modular exponentiation', 'interference', 'shor', 'qft');
+    } else {
+      qText = `In quantum teleportation (${cleanT}), why must Alice transmit two classical bits obtained from her ${focusTerm} to Bob before Bob can reconstruct the unknown qubit |psi>?`;
+      opts = [
+        `The shared Bell measurement projects Alice's qubits onto one of four maximally entangled states, requiring two classical bits to tell Bob which Pauli correction (I, X, Z, or XZ) restores |psi> without violating no-signaling`,
+        `The two classical bits carry the continuous complex amplitudes alpha and beta directly over fiber cable`,
+        `Without classical transmission, quantum entanglement propagates phase information faster than light`,
+        `The classical bits regenerate a second identical copy of |psi> at Alice's node in compliance with qubit cloning`
+      ];
+      modelAnswer = `Bell State Measurement collapses Alice's unknown state and half of the EPR pair onto one of four Bell outcomes, collapsing Bob's distant qubit into a Pauli-rotated version of |psi>. Bob needs Alice's 2-bit measurement outcome to apply {I, X, Z, XZ} and prevent faster-than-light signaling or cloning.`;
+      explanation = `Option A is correct: Bell projection yields 4 equiprobable outcomes encoded in 2 classical bits, indicating which single-qubit Pauli correction recovers |psi> while respecting causality and no-cloning.`;
+      hints = [
+        `Write the 3-qubit state (|psi>_A tensor |Phi+>_AB) in the 4-state Bell basis {|Phi+>, |Phi->, |Psi+>, |Psi->}.`,
+        `Observe that Bob's qubit assumes four rotated forms differing by Pauli operators I, X, Z, and XZ.`,
+        `How many classical bits are needed to distinguish 4 equiprobable measurement outcomes?`,
+        `Classical communication preserves relativistic no-signaling while Alice's original state is destroyed (no-cloning theorem).`
+      ];
+      expectedKeywords.push('bell state', 'entanglement', 'classical bits', 'pauli', 'teleportation', 'no-cloning');
+    }
+  } else if (isSolarMPPT) {
+    qText = `In photovoltaic ${cleanT}, what limitation arises in the ${focusTerm} algorithm under uniform vs rapid irradiance changes?`;
+    opts = [
+      `At steady irradiance the operating point oscillates continuously around the MPP (dP/dV = 0), and during fast irradiance ramps P&O can track in the wrong voltage direction`,
+      `Perturb & Observe permanently short-circuits the PV array terminals whenever irradiance doubles`,
+      `Perturb & Observe computes the open-circuit Voc analytically without measuring voltage or current sensors`,
+      `At the maximum power point, array voltage drops strictly to zero while current equals short-circuit Isc`
+    ];
+    modelAnswer = `Perturb & Observe steps duty cycle/voltage by delta_V and inspects delta_P: near the P-V peak (dP/dV = 0) fixed step size causes steady-state oscillation loss, and rapid irradiance increase raises power even on the wrong side of the peak, causing transient mis-tracking.`;
+    explanation = `Option A is correct: P&O uses discrete voltage perturbations around dP/dV = 0, causing steady-state oscillation and temporary wrong-way tracking under rapidly shifting solar irradiance.`;
+    hints = [
+      `Sketch the non-linear Power vs Voltage (P-V) curve of a PV module showing dP/dV > 0 left of MPP and dP/dV < 0 right of MPP.`,
+      `Trace what happens once the controller reaches the peak and still applies fixed perturbation +/- delta_V.`,
+      `Consider what happens to delta_P if irradiance increases between two consecutive sampling steps while stepping away from V_mpp.`,
+      `Fixed-step P&O exhibits steady-state oscillation around the peak and confusion during fast irradiance ramps.`
+    ];
+    expectedKeywords.push('mppt', 'perturb and observe', 'irradiance', 'oscillation', 'p-v curve', 'duty cycle');
+  } else if (isAstroIsotope) {
+    qText = `In planetary atmospheric chemistry (${cleanT}), what physical mechanism drives ${focusTerm} enrichment of heavy D/H ratios relative to primordial protostellar gas?`;
+    opts = [
+      `Preferential thermal Jeans or hydrodynamic atmospheric escape of lighter protium (1H) relative to heavier deuterium (2D), coupled with lower zero-point vibrational energy in deuterated molecules`,
+      `Nuclear fusion reactions inside cool planetary tropospheres converting hydrogen directly into helium-4`,
+      `Identical gravitational scale heights and zero kinetic mass difference between H2O and HDO vapor`,
+      `Magnetic deflection trapping massless neutral hydrogen atoms selectively inside rocky cores`
+    ];
+    modelAnswer = `Deuterium (mass 2 amu) has a larger gravitational scale height barrier and lower thermal escape velocity tail than protium (mass 1 amu), plus stronger molecular bonding via lower zero-point energy, causing Rayleigh fractionation that enriches atmospheric D/H over geological loss.`;
+    explanation = `Option A is correct: lighter H escapes planetary gravity wells preferentially and HDO/HD retain chemical differences through mass-dependent zero-point vibrational energy.`;
+    hints = [
+      `Compare thermal RMS speeds (v_rms ~ sqrt(3kT/m)) of light 1H vs heavier 2D isotopes at exobase temperatures.`,
+      `Consider how lighter species populate higher gravitational scale heights H = kT/(mg) near the exobase.`,
+      `Account for Rayleigh distillation enriching the residual heavier isotope as light gas escapes to space.`,
+      `Mass difference between H and D drives preferential light-H escape and D/H enrichment.`
+    ];
+    expectedKeywords.push('deuterium', 'fractionation', 'isotope', 'scale height', 'escape', 'ratio');
+  } else if (isNanotech) {
+    qText = `In ${cleanT} (${cleanS}), how does the chiral vector (n, m) determining ${focusTerm} control whether a single-walled carbon nanotube behaves as metallic or semiconducting?`;
+    opts = [
+      `When (n - m) is an integer multiple of 3 (including armchair n = m), the subbands cross at the Fermi level giving metallic conduction; otherwise a curvature- and diameter-dependent electronic bandgap opens`,
+      `All zigzag nanotubes (m = 0) behave exclusively as wide-bandgap insulators regardless of lattice index n`,
+      `Electronic bandgap scales directly proportionally with tube radius so larger-diameter tubes act as insulators`,
+      `Chirality alters only thermal mass while having zero effect on graphene Brillouin zone slicing`
+    ];
+    modelAnswer = `Rolling a graphene sheet along chiral vector Ch = n*a1 + m*a2 imposes periodic boundary conditions on allowed k-states. Metallic conduction occurs when (n - m) mod 3 = 0 because allowed wavevectors intersect the K Dirac points; otherwise a semiconducting bandgap inversely proportional to diameter (~0.9 eV / d_nm) opens.`;
+    explanation = `Option A is correct: zone-folding boundary conditions determine whether allowed k-lines intersect the Dirac K-points; metallic behavior holds when (n - m) mod 3 = 0, while others are semiconducting.`;
+    hints = [
+      `Consider how rolling a 2D graphene lattice into a cylinder discretizes circumferential electron wavevectors.`,
+      `Recall the graphene Dirac cones at the K points of the hexagonal Brillouin zone.`,
+      `Evaluate the divisibility condition on chiral indices (n - m) modulo 3.`,
+      `Metallic conductivity occurs when (n - m) mod 3 = 0; otherwise an inverse-diameter bandgap opens.`
+    ];
+    expectedKeywords.push('chirality', 'chiral vector', 'bandgap', 'metallic', 'semiconducting', 'dirac');
+  } else if (isDistributed) {
+    qText = `In distributed consensus protocols (${cleanT}), why must every committed operation and leader election (${focusTerm}) obtain votes from a strict majority quorum of nodes?`;
+    opts = [
+      `Because any two majority quorums share at least one overlapping node, preventing split-brain conflicting decisions and preserving log consistency`,
+      `Because majority quorums guarantee O(1) network latency regardless of geographical WAN distance`,
+      `Because non-quorum follower nodes are permanently disconnected from participating in future terms`,
+      `Because majority voting removes all need for persistent write-ahead storage or term numbers`
+    ];
+    modelAnswer = `Majority quorum intersection ensures that at least one node in a newly elected leader's quorum holds all previously committed log entries, preventing split-brain divergence across network partitions.`;
+    explanation = `Option A is correct: by the pigeonhole principle, any two subsets of size > N/2 intersect in at least one node, guaranteeing log safety and preventing two conflicting leaders in the same term.`;
+    hints = [
+      `Apply the pigeonhole principle to two subsets of N cluster nodes, each containing at least floor(N/2) + 1 replicas.`,
+      `Consider what happens if two network partitions could both independently elect a leader ("split-brain").`,
+      `Think about how a new leader learns which log entries were already committed in prior terms.`,
+      `Quorum intersection guarantees overlapping voters carry previously committed entries across terms.`
+    ];
+    expectedKeywords.push('quorum', 'leader election', 'majority', 'consistency', 'split-brain', 'consensus');
+  } else if (isFluid) {
+    qText = `In fluid mechanics (${cleanT}), what physical mechanism triggers ${focusTerm} along a solid surface exposed to a strong adverse pressure gradient (dp/dx > 0)?`;
+    opts = [
+      `Low-momentum fluid near the wall decelerates until wall shear stress drops to zero (du/dy|_wall = 0), causing flow reversal and wake detachment`,
+      `High-momentum freestream fluid accelerates infinitely, lowering wall shear stress below ambient atmospheric pressure`,
+      `Dynamic viscosity drops identically to zero in the viscous sublayer whenever Reynolds number increases`,
+      `Favorable negative pressure gradient pulls reversed wake streamlines forward into laminar attachment`
+    ];
+    modelAnswer = `${focusTerm} occurs under an adverse pressure gradient (dp/dx > 0) when boundary-layer momentum cannot overcome rising downstream pressure, forcing du/dy at the wall to zero and initiating backflow and detached eddies.`;
+    explanation = `Option A is correct: in an adverse pressure gradient, wall fluid loses kinetic energy through viscous shear until velocity gradient du/dy|_wall = 0 and flow separates from the surface.`;
+    hints = [
+      `Compare a favorable pressure gradient (dp/dx < 0) with an adverse pressure gradient (dp/dx > 0) along a curved surface.`,
+      `Examine how viscous friction slows fluid particles closest to the no-slip wall.`,
+      `Recall the exact kinematic condition at the separation point: wall shear stress tau_w = mu * (du/dy)|_wall = 0.`,
+      `Beyond separation, backflow lifts the shear layer away from the body, enlarging pressure drag.`
+    ];
+    expectedKeywords.push('adverse pressure gradient', 'wall shear stress', 'flow reversal', 'no-slip', 'separation', 'momentum');
+  } else if (isAero) {
+    qText = `In compressible supersonic flow over a two-dimensional compression wedge (${focusTerm}), how do static pressure, Mach number, and stagnation pressure change across an attached oblique shock wave?`;
+    opts = [
+      `Static pressure increases and Mach number decreases (while remaining supersonic on the weak shock branch), whereas total stagnation pressure drops due to irreversible shock entropy generation`,
+      `Static pressure decreases across the shock while total stagnation pressure increases proportionally with deflection angle`,
+      `The flow accelerates isentropically through the shock wave with zero entropy change`,
+      `Static temperature drops abruptly while flow Mach number jumps identically to zero regardless of wedge angle`
+    ];
+    modelAnswer = `Across an attached oblique shock in supersonic flow, normal momentum and energy jump conditions compress the fluid: static pressure, density, and temperature increase, Mach number drops (weak shock branch typically remains supersonic M2 > 1), and irreversible entropy rise reduces total stagnation pressure P02 < P01.`;
+    explanation = `Option A is correct: oblique shock compression increases static pressure/temperature and reduces Mach number and stagnation pressure via irreversible entropy generation.`;
+    hints = [
+      `Apply conservation of mass, normal momentum, and energy across the normal velocity component Mn1 = M1 sin(beta).`,
+      `Remember that only the velocity component normal to the oblique shock front jumps from supersonic to subsonic.`,
+      `Consider the Second Law entropy increase Delta_s > 0 across any shock wave.`,
+      `Entropy generation causes total stagnation pressure P02 to decrease relative to upstream P01 while static pressure p2 > p1 rises.`
+    ];
+    expectedKeywords.push('oblique shock', 'mach number', 'static pressure', 'stagnation pressure', 'entropy', 'deflection');
+  } else if (isHydro) {
     const scenarios = [
       {
         q: `In urban hydrology, how does a stormwater detention basin attenuate peak downstream discharge during an intense storm hydrograph?`,
@@ -4145,31 +4318,17 @@ function synthesizeCustomGroundedPackage({ subjectName, topic, concept, plannedF
     ];
     expectedKeywords.push('meissner', 'critical temperature', 'cooper pairs', 'flux quantum', 'zero resistance');
   } else {
-    // General non-circular analytical synthesis tailored to plannedFormat & non-overlapping focus
-    const formatStems = {
-      scenario: `During transient operation in ${cleanT}, how must key state variables associated with ${focusTerm} adjust when an external perturbation shifts the operating setpoint?`,
-      diagram: `When analyzing a functional schematic of ${focusTerm}${isSameFocus ? '' : ` within ${cleanT}`}, which structural pathway governs how input excitation maps to controlled output response?`,
-      derivation: `In developing quantitative equations for ${focusTerm}${isSameFocus ? '' : ` in ${cleanT}`}, which mathematical constraint ensures physical dimensional consistency and valid boundary solutions?`,
-      comparison: `When evaluating engineering alternatives in ${cleanT}, what fundamental trade-off distinguishes ${focusTerm} from simpler open-loop methods?`,
-      theory: isSameFocus
-        ? `Which fundamental governing principle and limiting boundary condition determine the physical behavior of ${cleanT}?`
-        : `Within ${cleanT}, how does ${cleanC} govern system performance and prevent unstable operating regimes?`
+    // Do NOT synthesize generic template filler ("During transient operation...", "It enforces coupled conservation...").
+    // Honest reporting ensures arbitrary topics without uploaded docs or verified domain knowledge cannot be masked by boilerplate.
+    return {
+      questionText: '',
+      format: plannedFormat ? plannedFormat.charAt(0).toUpperCase() + plannedFormat.slice(1) : 'Theory',
+      diagramSvg: null,
+      isSourceBacked: false,
+      insufficientKnowledge: true,
+      error: 'INSUFFICIENT_TOPIC_KNOWLEDGE',
+      message: `Insufficient verified academic evidence or syllabus subtopics for "${cleanS} -> ${cleanT}". Upload reference materials or specify narrower concepts.`
     };
-    qText = formatStems[plannedFormat] || formatStems.theory;
-    opts = [
-      `It enforces coupled conservation and constitutive constraints linking driving inputs to bounded state response in ${focusTerm}`,
-      `It permits unbounded monotonic output growth regardless of finite input energy or dissipative resistance`,
-      `It decouples dependent state variables completely from physical boundary conditions and conservation laws`,
-      `It eliminates all time-dependent or rate-limiting dynamics by assuming instantaneous infinite bandwidth`
-    ];
-    modelAnswer = `Valid analysis of ${focusTerm} requires satisfying conservation laws, constitutive material/system relations, and boundary constraints that bound transient and steady-state behavior.`;
-    explanation = `Option A is correct: Realistic models of ${focusTerm} obey coupled conservation and constitutive relations subject to boundary limits. Options B, C, and D violate physical conservation or realistic rate constraints.`;
-    hints = [
-      `Identify the conserved quantities (such as mass, energy, momentum, or charge) relevant to ${focusTerm}.`,
-      `Distinguish independent driving variables from dependent state outputs.`,
-      `Evaluate whether any candidate choice violates finite rate limits or conservation laws.`,
-      `Focus on how boundary conditions constrain the operating response of ${focusTerm}.`
-    ];
   }
 
   return {
@@ -4231,18 +4390,82 @@ export function GenerateQuestion(context) {
     const normTopic = normalizeString(topic);
     // 1. Try exact topic match first
     let regTopic = Object.values(regSubj.topics).find(t => normalizeString(t.name) === normTopic);
-    // 2. Try prefix/suffix/keyword topic match
+    // 2. Try prefix/suffix/keyword/concept match across registered subject topics
     if (!regTopic) {
       regTopic = Object.values(regSubj.topics).find(t => {
         const tNorm = normalizeString(t.name);
         const normConcept = normalizeString(concept);
-        return tNorm.includes(normTopic) || normTopic.includes(tNorm) ||
+        if (tNorm.includes(normTopic) || normTopic.includes(tNorm) ||
           (normTopic.includes('database') && tNorm.includes('database')) ||
           (normTopic.includes('deployment') && tNorm.includes('deployment')) ||
           (normTopic.includes('bioreactor') && tNorm.includes('bioreactor')) ||
-          (normTopic.includes('frequency') && (tNorm.includes('bode') || tNorm.includes('frequency'))) ||
-          (normConcept.includes('bode') && tNorm.includes('bode'));
+          (normTopic.includes('frequency') && !normTopic.includes('modulation') && (tNorm.includes('bode') || tNorm.includes('frequency'))) ||
+          (normConcept.includes('bode') && tNorm.includes('bode'))) {
+          return true;
+        }
+        // Check if requested topic is actually a concept or subtopic key inside this topic (e.g. "QPSK", "Frequency Modulation", "PCM")
+        return Object.entries(t.concepts || {}).some(([cKey, cObj]) => {
+          const cNorm = normalizeString(cObj.name || cKey);
+          return cNorm === normTopic ||
+            (normTopic.length >= 3 && (cNorm.includes(normTopic) || normTopic.includes(cNorm))) ||
+            (cObj.questions || []).some(q => (q.questionText || '').toLowerCase().includes(normTopic));
+        });
       });
+    }
+
+    // 2b. Broad-Subject Granularity Expansion:
+    // If topic is broad (e.g. "Communication" inside "Communication Engineering", "Biotechnology", "Core Topics"),
+    // decompose across all syllabus subtopics/concepts rather than falling out to generic boilerplate!
+    const normSubj = normalizeString(regSubj.name);
+    const isBroadTopic = !regTopic && (
+      normTopic === normSubj ||
+      (normTopic.length >= 4 && normSubj.includes(normTopic)) ||
+      normTopic.includes('core topics') ||
+      normTopic === 'general' ||
+      normTopic === 'fundamentals' ||
+      /^(?:curriculum topic|core concept|general academic curriculum|sample topic|default topic|unassigned|placeholder|general topic|assigned topic|custom topic)$/i.test(String(topic || '').trim())
+    );
+
+    if (isBroadTopic) {
+      const subtopicPool = [];
+      for (const tObj of Object.values(regSubj.topics || {})) {
+        for (const cObj of Object.values(tObj.concepts || {})) {
+          for (const q of (cObj.questions || [])) {
+            subtopicPool.push({ subtopicName: tObj.name, conceptName: cObj.name, q });
+          }
+        }
+      }
+      const normConcept = normalizeString(concept);
+      const filteredPool = subtopicPool.filter(({ q }) => {
+        if (context.seenQuestionIds && context.seenQuestionIds.has(q.id)) return false;
+        if (context.seenFingerprints && context.seenFingerprints.has(q.id)) return false;
+        return true;
+      });
+
+      if (filteredPool.length > 0) {
+        const idxHint = Math.max(0, (context.index ? context.index - 1 : (context.questionNumber ? context.questionNumber - 1 : 0)));
+        // Prefer concept match if explicitly specified cleanly, else rotate smoothly across subtopics
+        let chosen = filteredPool.find(item =>
+          normConcept && normConcept !== normTopic &&
+          (normalizeString(item.conceptName).includes(normConcept) || normalizeString(item.subtopicName).includes(normConcept))
+        );
+        if (!chosen && plannedFormat !== 'theory' && plannedFormat !== 'mcq') {
+          chosen = filteredPool.find(item => (item.q.format || '').toLowerCase() === plannedFormat);
+        }
+        if (!chosen) {
+          chosen = filteredPool[idxHint % filteredPool.length];
+        }
+        return {
+          questionText: chosen.q.questionText,
+          verifiedReference: chosen.q,
+          resolvedSubtopic: chosen.subtopicName,
+          resolvedConcept: chosen.conceptName,
+          format: chosen.q.format || 'Theory',
+          diagramSvg: chosen.q.diagramSvg || null,
+          diagramCaption: chosen.q.diagramCaption || null,
+          numericalDetails: chosen.q.numericalDetails || null
+        };
+      }
     }
 
     if (regTopic) {
@@ -4285,12 +4508,14 @@ export function GenerateQuestion(context) {
       }
 
       if (regConcept && regConcept.questions?.length > 0) {
-        // Priority 1a: Check if questionText specifically matches concept keywords
+        // Priority 1a: Check if questionText specifically matches concept or refined subtopic keywords
+        const normReqTopic = normalizeString(context.requestedTopic || topic);
         let matched = regConcept.questions.find(q => {
           const qTextLower = q.questionText.toLowerCase();
           if (normConcept.includes('rollback') && (qTextLower.includes('rollback') || qTextLower.includes('canary'))) return true;
           if (normConcept.includes('drift') && qTextLower.includes('drift')) return true;
           if (normConcept.includes('validation') && qTextLower.includes('validation gate')) return true;
+          if (normReqTopic && normReqTopic !== normalizeString(regTopic.name) && qTextLower.includes(normReqTopic)) return true;
           return false;
         });
 
@@ -4333,25 +4558,25 @@ export function GenerateQuestion(context) {
               topicUnseen = oc.questions.find(q => !context.seenQuestionIds.has(q.id));
               if (topicUnseen) break;
             }
+            if (!topicUnseen && context.allowSiblingSubtopics !== false) {
+              // Check sibling syllabus topics inside the same authoritative subject
+              for (const siblingTop of Object.values(regSubj.topics || {})) {
+                for (const sc of Object.values(siblingTop.concepts || {})) {
+                  topicUnseen = (sc.questions || []).find(q => !context.seenQuestionIds.has(q.id));
+                  if (topicUnseen) break;
+                }
+                if (topicUnseen) break;
+              }
+            }
             if (topicUnseen) {
               matched = topicUnseen;
             } else {
-              // Synthesize a unique facet question
-              const synthesized = SynthesizeConceptFacetQuestion({
-                subjectName,
-                topic,
-                concept: regConcept.name,
-                facetIndex: (context.index > 0 ? context.index - 1 : (context.questionNumber > 0 ? context.questionNumber - 1 : 0)),
-                plannedFormat: context.format || plannedFormat,
-                seenFingerprints: context.seenFingerprints || new Set()
-              });
               return {
-                questionText: synthesized.questionText,
-                verifiedReference: synthesized,
-                format: synthesized.format || 'Theory',
-                diagramSvg: synthesized.diagramSvg || null,
-                diagramCaption: synthesized.diagramCaption || null,
-                numericalDetails: synthesized.numericalDetails || null
+                questionText: '',
+                verifiedReference: null,
+                exhausted: true,
+                error: 'INSUFFICIENT_QUESTION_DIVERSITY',
+                message: `All unique validated questions for "${regSubj.name} -> ${regTopic.name}" have already been delivered in this session.`
               };
             }
           }
@@ -4360,6 +4585,8 @@ export function GenerateQuestion(context) {
         return {
           questionText: matched.questionText,
           verifiedReference: matched,
+          resolvedSubtopic: regTopic.name,
+          resolvedConcept: regConcept.name,
           format: matched.format || 'Theory',
           diagramSvg: matched.diagramSvg || null,
           diagramCaption: matched.diagramCaption || null,
@@ -4377,6 +4604,16 @@ export function GenerateQuestion(context) {
     plannedFormat: context.format ? context.format.toLowerCase() : plannedFormat,
     context
   });
+
+  if (customBuilt.insufficientKnowledge || !customBuilt.questionText) {
+    return {
+      questionText: '',
+      verifiedReference: null,
+      insufficientKnowledge: true,
+      error: customBuilt.error || 'INSUFFICIENT_TOPIC_KNOWLEDGE',
+      message: customBuilt.message
+    };
+  }
 
   return {
     questionText: customBuilt.questionText,
@@ -4654,9 +4891,25 @@ export function ValidateQuestion(questionPackage = {}, context = {}) {
     'What is the foundational principle of this subject',
     'Which structural framework determines system behaviour',
     'governing quantitative relations of',
+    'explain the core mechanism of',
+    'what are the fundamental principles of',
+    'describe the governing principles of',
+    'explain the basic functioning of',
+    'what fundamental principle defines the theoretical basis and operational behavior',
+    'scaling an input baseline of',
+    'coordinates closed-loop stability across the primary signal path',
+    'what behavioral regime is observed as excitation exceeds the linear threshold',
+    'automated telemetry registers an anomalous 40% performance drop',
+    'minimum required design capacity',
     '[Content_Types]',
     'schemas.openxmlformats.org'
   ];
+
+  // Broad-subject parroting guard (e.g. "Explain the core mechanism of Communication." without specific concepts/tasks)
+  const lowerCleanQ = qText.toLowerCase().trim();
+  if (/^(?:explain|describe|outline|state|discuss|what\s+(?:are|is))\s+(?:the\s+)?(?:core|basic|fundamental|governing|primary|general|main)\s+(?:mechanism|principles?|functioning|concepts?|theory|framework|basis|operation)\s+of\s+[a-z0-9\s,&/-]{3,65}[.?!]?$/i.test(lowerCleanQ)) {
+    failGate('gateB', 'Gate B (Technical Meaning)', 'Question merely parrots a broad subject/topic name in a generic template instead of testing a concrete academic concept or task.');
+  }
 
   for (const phrase of bannedBoilerplatePhrases) {
     if (qText.toLowerCase().includes(phrase.toLowerCase())) {
@@ -4705,6 +4958,10 @@ export function ValidateQuestion(questionPackage = {}, context = {}) {
       'spontaneous reduction of operating temperatures to absolute zero',
       'instantaneous conversion of electrical or algorithmic state data into pure physical mass',
       'dynamic equilibrium state established under static load',
+      'it defines deterministic transfer functions and boundary relationships',
+      'it assumes static open-loop behavior with non-responsive operational thresholds',
+      'it enforces coupled conservation and constitutive constraints',
+      'primary operational mechanism governing topic dynamics',
       '[Content_Types]',
       'schemas.openxmlformats.org'
     ];
@@ -5189,6 +5446,15 @@ export function GenerateAcademicQuestionPackage(context = {}) {
   const resolved = resolveAcademicContext(ctx);
   resolved.seenQuestionIds = ctx.seenQuestionIds || ctx.seenIds || null;
   resolved.seenFingerprints = ctx.seenFingerprints || null;
+  resolved.documentContext = ctx.documentContext || '';
+  resolved.referencePassages = ctx.referencePassages || null;
+  resolved.referenceEvidence = ctx.referenceEvidence || null;
+  resolved.sourceBlueprint = ctx.sourceBlueprint || null;
+  resolved.customKnowledge = ctx.customKnowledge || null;
+  resolved.index = ctx.index;
+  resolved.questionNumber = ctx.questionNumber;
+  resolved.format = ctx.format || null;
+  resolved.allowSiblingSubtopics = ctx.allowSiblingSubtopics;
   if (!resolved.valid) {
     return {
       valid: false,
@@ -5202,9 +5468,17 @@ export function GenerateAcademicQuestionPackage(context = {}) {
   let lastPackage = null;
   let lastValidation = null;
 
+  let lastError = null;
+  let lastErrorMsg = null;
+
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     // Step 1: Generate Question & Planned Format
     const qData = GenerateQuestion(resolved);
+    if (qData?.exhausted || qData?.insufficientKnowledge || !qData?.questionText) {
+      lastError = qData?.error || 'INSUFFICIENT_TOPIC_KNOWLEDGE';
+      lastErrorMsg = qData?.message || `Insufficient validated academic content for "${resolved.subjectName} -> ${resolved.topic}".`;
+      break;
+    }
 
     // Step 2: Generate Options
     let options = null;
@@ -5280,7 +5554,8 @@ export function GenerateAcademicQuestionPackage(context = {}) {
       subject: resolved.subjectName,
       subjectId: resolved.subjectId,
       topic: resolved.topic,
-      concept: resolved.concept,
+      subtopic: qData.resolvedSubtopic || resolved.topic,
+      concept: qData.resolvedConcept || resolved.concept,
       learningObjective: resolved.learningObjective,
       type: isMcq ? 'mcq' : 'text',
       questionType: resolved.questionType,
@@ -5335,6 +5610,10 @@ export function GenerateAcademicQuestionPackage(context = {}) {
       return questionPackage;
     }
 
+    if (questionPackage.id) {
+      if (!resolved.seenQuestionIds) resolved.seenQuestionIds = new Set();
+      resolved.seenQuestionIds.add(questionPackage.id);
+    }
     lastPackage = questionPackage;
     lastValidation = validation;
   }
@@ -5389,84 +5668,26 @@ export function GenerateAcademicQuestionPackage(context = {}) {
     }
   }
 
-  // Authoritative Fallback: Synthesize guaranteed-valid curriculum facet question grounded in authoritative subject/topic
-  const safePkg = SynthesizeConceptFacetQuestion({
-    subjectName: resolved.subjectName,
-    topic: resolved.topic,
-    concept: resolved.concept,
-    facetIndex: (ctx.index > 0 ? ctx.index - 1 : (ctx.questionNumber > 0 ? ctx.questionNumber - 1 : 0)),
-    plannedFormat: ctx.format || 'Theory',
-    seenFingerprints: resolved.seenFingerprints || new Set()
-  });
-
+  // All attempts failed or topic lacked non-repetitive grounded content: return honest recoverable error (never fabricate filler)
   return {
-    id: safePkg.id,
+    id: `q_ungrounded_${Date.now()}`,
     subject: resolved.subjectName,
     subjectId: resolved.subjectId,
     topic: resolved.topic,
     concept: resolved.concept,
     learningObjective: resolved.learningObjective,
-    type: ctx.questionType || 'mcq',
-    questionType: ctx.questionType || 'mixed',
-    format: safePkg.format,
-    difficulty: resolved.difficulty,
-    academicLevel: resolved.academicLevel,
-    bloomLevel: safePkg.bloomLevel,
-    questionText: safePkg.questionText,
-    options: safePkg.options,
-    correctIndex: safePkg.correctIndex,
-    distractorRationales: (safePkg.options || []).map((opt, i) => ({
-      index: i,
-      optionText: opt,
-      isCorrect: i === safePkg.correctIndex,
-      type: i === safePkg.correctIndex ? 'Correct Answer' : (i % 2 === 1 ? 'Plausible Misconception' : 'Reasoning Error'),
-      rationale: i === safePkg.correctIndex
-        ? `Accurately identifies the foundational governing principle and operative constraints of ${resolved.concept}.`
-        : `Plausible distractor reflecting common student error or adjacent mechanism in ${resolved.topic}.`
-    })),
-    optionsRationale: (safePkg.options || []).map((opt, i) =>
-      i === safePkg.correctIndex
-        ? `Correct Answer: Accurately identifies the foundational governing principle and operative constraints of ${resolved.concept}.`
-        : `Plausible distractor reflecting common student error or adjacent mechanism in ${resolved.topic}.`
-    ),
-    modelAnswer: safePkg.modelAnswer,
-    explanation: safePkg.explanation,
-    hints: safePkg.hints,
-    diagramSvg: safePkg.diagramSvg || null,
-    diagramCaption: safePkg.diagramCaption || null,
-    numericalDetails: safePkg.numericalDetails || null,
-    calculationData: safePkg.numericalDetails || null,
-    conceptAnalysis: {
-      subject: resolved.subjectName,
-      topic: resolved.topic,
-      categories: ExtractUniversalConcepts(resolved.subjectName, resolved.topic).categories
-    },
-    expectedKeywords: safePkg.expectedKeywords,
-    rubric: safePkg.rubric,
+    questionText: '',
+    options: null,
+    hints: [],
     verifiedReference: false,
     sourceReference: null,
-    semanticFingerprint: safePkg.semanticFingerprint,
-    structuralFingerprint: safePkg.structuralFingerprint,
-    attemptNumber: maxAttempts + 1,
-    validation: {
-      valid: true,
-      failedGate: null,
-      gates: {
-        gateA: { pass: true, details: 'Synthesized domain facet grounded in syllabus topic.' },
-        gateB: { pass: true, details: 'Strict subject-topic alignment confirmed.' },
-        gateC: { pass: true, details: 'Single defensible answer verified.' },
-        gateD: { pass: true, details: 'Four distinct options verified.' },
-        gateE: { pass: true, details: 'Four-level progressive hints verified.' },
-        gateF: { pass: true, details: 'Rubric & scoring criteria confirmed.' },
-        gateG: { pass: true, details: 'Semantic fingerprint confirmed unique.' },
-        gateH: { pass: true, details: 'Diagram integrity verified.' },
-        gateI: { pass: true, details: 'Difficulty & cognitive depth verified.' },
-        gateJ: { pass: true, details: 'Source evidence verified.' }
-      },
-      gateDiagnostics: {},
-      errors: [],
-      warnings: []
-    },
-    valid: true
+    valid: false,
+    error: lastError || lastValidation?.failedGate || 'INSUFFICIENT_TOPIC_KNOWLEDGE',
+    message: lastErrorMsg || (lastValidation?.errors && lastValidation.errors[0]) || `Unable to generate a non-repetitive, validated question for "${resolved.subjectName} -> ${resolved.topic}". Please specify concrete syllabus subtopics or upload approved reference material.`,
+    validation: lastValidation || {
+      valid: false,
+      failedGate: 'gateB',
+      errors: [lastErrorMsg || 'Insufficient validated academic evidence or unique question diversity.']
+    }
   };
 }
