@@ -41,3 +41,10 @@ urllib3>=2.0.0
 # npm:     v9.0.0+ (Installed automatically with Node.js)
 # Python:  v3.8+ (Optional: only needed if using start_server.py)
 # Git:     v2.30+ (For repository management and versioning)
+
+# ------------------------------------------------------------------------------
+# 5. LOCAL AI ENGINE (Single Active Model Architecture via Ollama)
+# Install Ollama locally and pull ONLY the active model:
+#   ollama pull llama3.2:latest
+# Runtime config: num_ctx=2048 (~2.32 GB VRAM); multi-model parallel fan-out disabled
+# ------------------------------------------------------------------------------

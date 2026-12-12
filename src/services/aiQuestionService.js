@@ -80,23 +80,22 @@ export async function generateQuestionsWithAI(topic, options = {}) {
   const targetCount = Math.min(50, Math.max(2, parseInt(count, 10) || 10));
   const cleanSubject = (subject || options.rawSubject || options.subjectName || '').trim();
 
-  // 1. Call Backend Unified AI Proxy (/api/ai/generate handles both Ollama and OpenAI cleanly)
+  // 1. Call Backend Unified AI Proxy (/api/ai/generate — single model llama3.2:latest + KB + validation)
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 10000); // 10s responsive budget (no infinite loading)
+    const timeoutMs = Math.min(45000, Math.max(20000, targetCount * 4000));
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
     const proxyRes = await fetch('/api/ai/generate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: controller.signal,
       body: JSON.stringify({
-        provider,
+        provider: 'ollama',
         topic,
         subject: cleanSubject,
         count: targetCount,
-        model: model || (apiKey ? 'gpt-4o-mini' : DEFAULT_LOCAL_MODEL),
-        apiKey,
-        apiBaseUrl,
+        model: DEFAULT_LOCAL_MODEL,
         documentContext
       })
     });
@@ -105,19 +104,19 @@ export async function generateQuestionsWithAI(topic, options = {}) {
     if (proxyRes.ok) {
       const result = await proxyRes.json();
       if (result.success && result.data?.questions && Array.isArray(result.data.questions) && result.data.questions.length > 0) {
-        return result.data.questions.map((q, idx) => normalizeQuestion(q, idx, topic));
+        return result.data.questions.map((q, idx) => normalizeQuestion(q, idx, topic, cleanSubject));
       }
     }
   } catch (err) {
     console.warn('Backend AI proxy request bypassed, trying direct Ollama:', err.message);
   }
 
-  // 2. Direct Ollama Fetch (Browser direct to localhost:11434 if proxy unavailable)
+  // 2. Direct Ollama Fetch (Browser direct to localhost:11434 ONLY with pinned SINGLE model & bounded num_ctx: 2048)
   try {
-    const prompt = `You are an expert university professor and viva examiner conducting an oral exam on "${topic}".
+    const prompt = `You are an expert university professor and viva examiner conducting an oral exam on "${cleanSubject || topic} -> ${topic}".
 ${documentContext ? `SYLLABUS & MATERIAL:\n${documentContext.slice(0, 2500)}\n` : ''}
 ${facultyInstructions ? `FACULTY INSTRUCTIONS: ${facultyInstructions}\n` : ''}
-TASK: Generate exactly ${targetCount} rigorous viva examination questions on "${topic}".
+TASK: Generate exactly ${targetCount} rigorous viva examination questions strictly on "${topic}".
 Requirements:
 1. Every question must be strictly relevant to "${topic}".
 2. For each question:
@@ -151,15 +150,15 @@ Format your response STRICTLY as valid JSON:
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: model || DEFAULT_LOCAL_MODEL,
+        model: DEFAULT_LOCAL_MODEL,
         prompt: prompt,
         stream: false,
         format: 'json',
         options: {
-          temperature: 0.75,
+          temperature: 0.35,
           top_p: 0.9,
-          num_ctx: 4096,
-          num_predict: 2048
+          num_ctx: 2048,
+          num_predict: 1200
         }
       })
     });
@@ -168,7 +167,7 @@ Format your response STRICTLY as valid JSON:
       const data = await res.json();
       const parsed = JSON.parse(data.response);
       if (parsed.questions && Array.isArray(parsed.questions) && parsed.questions.length > 0) {
-        return parsed.questions.map((q, idx) => normalizeQuestion(q, idx, topic));
+        return parsed.questions.map((q, idx) => normalizeQuestion(q, idx, topic, cleanSubject));
       }
     }
   } catch (ollamaErr) {
