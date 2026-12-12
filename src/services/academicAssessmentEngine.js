@@ -4043,7 +4043,7 @@ function synthesizeCustomGroundedPackage({ subjectName, topic, concept, plannedF
   const isHydro = /hydrolog|stormwater|detention|watershed|runoff|hydraulic|drainage|aquifer|basin|culvert/i.test(combined);
   const isPolymer = /polymer|rheolog|extrusion|die swell|viscoelastic|thermoplastic|monomer|glass transition/i.test(combined);
   const isRobotics = /robot|slam|kinematic|localization|lidar|odometry|trajectory|actuator|autonomous/i.test(combined);
-  const isQuantumOrSupercond = /superconduct|quantum|meissner|cooper pair|flux quantiz|josephson|qubit|entangl/i.test(combined);
+  const isQuantumOrSupercond = /superconduct|meissner|cooper pair|flux quantiz|josephson/i.test(combined);
   const isNeuroOrBio = /neuro|synap|biophys|enzyme|protein|genetic|membrane|cell/i.test(combined);
 
   let qText = '';

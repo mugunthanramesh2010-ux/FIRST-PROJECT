@@ -684,6 +684,69 @@ const SUBJECT_DOMAINS = {
       }
     ]
   },
+  // Semiconductor Devices / MOSFET / CMOS
+  mosfet_semiconductor: {
+    matchKeywords: ['mosfet', 'cmos', 'threshold voltage', 'channel inversion', 'drain current', 'pinch-off', 'nmos', 'pmos', 'field effect transistor'],
+    questions: [
+      {
+        questionText: 'For an enhancement-mode n-channel MOSFET, what condition must Vgs and Vds satisfy for the device to operate in the saturation (pinch-off) region?',
+        type: 'mcq',
+        options: [
+          'Vgs > Vth and Vds >= (Vgs - Vth), where the inversion channel pinches off near the drain terminal',
+          'Vgs < Vth and Vds = 0, preventing any minority carrier inversion beneath the gate oxide',
+          'Vgs > Vth and Vds << (Vgs - Vth), acting strictly as a linear gate-controlled resistor',
+          'Vgs < 0 and Vds < 0, operating purely under reverse-biased Zener avalanche breakdown'
+        ],
+        correctIndex: 0,
+        bloomLevel: 'Understanding',
+        hints: [
+          'First, Vgs must exceed the threshold voltage Vth to form an n-type inversion layer between source and drain.',
+          'Recall the pinch-off voltage condition comparing drain-source drop Vds with gate overdrive (Vgs - Vth).',
+          'In the triode region Vds < Vgs - Vth; beyond pinch-off Vds >= Vgs - Vth.',
+          'When Vds >= Vgs - Vth and Vgs > Vth, drain current follows the square-law saturation relationship.'
+        ],
+        expectedKeywords: ['vgs', 'vth', 'vds', 'saturation', 'pinch-off', 'overdrive']
+      },
+      {
+        questionText: 'How does channel-length modulation (lambda) modify the drain current Id of an n-MOSFET in the saturation region?',
+        type: 'mcq',
+        options: [
+          'Effective channel length decreases as Vds rises, multiplying saturation Id by (1 + lambda * Vds) and giving finite output resistance ro',
+          'Threshold voltage doubles with increasing Vds, forcing drain current strictly to zero',
+          'Gate oxide capacitance drops instantaneously so drain current becomes negative',
+          'Majority carrier mobility increases exponentially with channel length, making ro = 0'
+        ],
+        correctIndex: 0,
+        bloomLevel: 'Analysis',
+        hints: [
+          'Consider what happens to the depletion region around the drain junction when Vds exceeds (Vgs - Vth).',
+          'Increasing Vds shifts the pinch-off point slightly toward the source, shortening effective channel length L_eff.',
+          'Account for the empirical factor (1 + lambda * Vds) in Id = (1/2) * mu_n * Cox * (W/L) * (Vgs - Vth)^2 * (1 + lambda * Vds).',
+          'Because dId/dVds is non-zero, small-signal output resistance ro ≈ 1 / (lambda * Id) is finite.'
+        ],
+        expectedKeywords: ['channel-length modulation', 'lambda', 'output resistance', 'saturation', 'pinch-off', 'drain current']
+      },
+      {
+        questionText: 'Why do high-frequency (>100 kHz) switching converters generally prefer power MOSFETs over Bipolar Junction Transistors (BJTs)?',
+        type: 'mcq',
+        options: [
+          'MOSFETs are voltage-controlled majority-carrier devices without minority-carrier base storage delay during turn-off',
+          'MOSFETs require large continuous DC base current to stay in triode conduction',
+          'MOSFETs eliminate the parasitic body diode completely at all drain voltages',
+          'MOSFET gate capacitance draws infinite steady-state DC gate current in the on-state'
+        ],
+        correctIndex: 0,
+        bloomLevel: 'Application',
+        hints: [
+          'Contrast minority-carrier injection in a BJT base with majority-carrier drift in a MOSFET inversion channel.',
+          'Consider what causes slow turn-off tail current and storage delay in saturated BJTs.',
+          'Majority-carrier conduction avoids stored minority charge recombination.',
+          'MOSFET switching speed is limited primarily by charging/discharging gate-source and gate-drain capacitances.'
+        ],
+        expectedKeywords: ['majority carrier', 'minority carrier', 'storage delay', 'switching', 'gate']
+      }
+    ]
+  },
   // Mechanical / Civil / Materials
   strength_of_materials: {
     matchKeywords: ['stress', 'strain', 'strength of materials', 'solid mechanics', 'som', 'bending', 'shear', 'mohr', 'torsion', 'young modulus', 'beam', 'hooke'],
@@ -2012,58 +2075,101 @@ const SUBJECT_DOMAINS = {
 // Generate offline deep questions matching any topic
 export function generateOfflineDeepQuestions(rawTopic, targetCount = 10, documentText = '', rawSubject = '') {
   const cleanTopic = (rawTopic || 'Subject').trim();
+  const cleanSubj = (rawSubject || '').trim();
   const lower = cleanTopic.toLowerCase();
+  const subjLower = cleanSubj.toLowerCase();
   const count = Math.min(50, Math.max(3, targetCount));
 
   // 1. If document context was uploaded, extract key concepts from the uploaded document!
   if (documentText && documentText.length > 50) {
     const docQuestions = generateQuestionsFromDocument(documentText, cleanTopic, count);
     if (docQuestions.length >= count) {
-      return docQuestions.slice(0, count);
+      return docQuestions.slice(0, count).map(q => ({ ...q, subject: cleanSubj || q.subject || cleanTopic, sourceType: 'offline_ontology' }));
     }
   }
 
-  // 2. Check subject domain matching (Intelligent Specificity-Weighted Scorer with Word-Boundary Enforcement)
+  // 2. Check subject domain matching (Strict Subject-Safe Word-Boundary Scorer)
   const ACTIVE_DOMAINS = { ...DOMAIN_QUESTION_BANKS, ...SUBJECT_DOMAINS };
   let bestDomain = null;
   let bestScore = 0;
 
+  const GENERIC_COLLISION_KEYWORDS = new Set(['filter', 'filters', 'design', 'transfer', 'control', 'network', 'networks', 'system', 'systems', 'process', 'structure', 'signal', 'signals', 'transmission', 'motor', 'generator', 'modulation']);
+
   for (const [key, domain] of Object.entries(ACTIVE_DOMAINS)) {
-    let score = 0;
+    let topicScore = 0;
+    let subjScore = 0;
+    let hasSpecificTopicAnchor = false;
+    const wordsTopic = lower.split(/[\s,()/-]+/).filter(Boolean);
+    const wordsSubj = subjLower.split(/[\s,()/-]+/).filter(Boolean);
+
     for (const kw of domain.matchKeywords) {
-      if (lower === kw) {
-        score += 100; // Exact match is highest priority
-      } else if (lower.includes(kw) && kw.length > 5) {
-        score += 60;
-      } else if (kw.length <= 3) {
-        // Short tokens (e.g. 'os', 'cse', 'dsa', 'tcp', 'udp', 'sql', 'it') MUST match as whole words
-        const words = lower.split(/[\s,()/-]+/).filter(Boolean);
-        if (words.includes(kw)) {
-          score += 35;
-        }
-      } else {
-        // Multi-word phrase or technical term: require whole-word boundary
-        const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const regex = new RegExp(`\\b${escaped}\\b`, 'i');
-        if (regex.test(lower)) {
-          score += kw.length * 3;
+      if (subjLower) {
+        if (subjLower === kw) subjScore += 100;
+        else if (kw.length <= 3 && wordsSubj.includes(kw)) subjScore += 35;
+        else if (kw.length > 3) {
+          const esc = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          if (new RegExp(`\\b${esc}\\b`, 'i').test(subjLower)) subjScore += kw.length * 4;
         }
       }
+
+      let topicMatched = false;
+      if (lower === kw) {
+        topicScore += 100;
+        topicMatched = true;
+      } else if (kw.length <= 3) {
+        if (wordsTopic.includes(kw)) {
+          topicScore += 35;
+          topicMatched = true;
+        }
+      } else {
+        const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        if (new RegExp(`\\b${escaped}\\b`, 'i').test(lower)) {
+          topicScore += kw.length * 3;
+          topicMatched = true;
+        }
+      }
+      if (topicMatched && !GENERIC_COLLISION_KEYWORDS.has(kw)) {
+        hasSpecificTopicAnchor = true;
+      }
     }
-    if (score > bestScore) {
-      bestScore = score;
+
+    // Strict topic/subject lock:
+    // 1. If explicit subject is provided and has ZERO overlap with this domain, reject generic word collisions.
+    if (subjLower && subjScore === 0 && !hasSpecificTopicAnchor && topicScore < 100) {
+      continue;
+    }
+    // 2. Do NOT let a broad subject-only match (topicScore === 0) override a specific subtopic like "MOSFET Characteristics"
+    //    when a topic was explicitly assigned (unless topic is empty/general/equal to subject name).
+    const isBroadTopic = !cleanTopic || lower === subjLower || lower === 'general' || lower === 'subject' || lower.includes('core topics');
+    if (topicScore === 0 && !isBroadTopic) {
+      continue;
+    }
+
+    // Specific topic match must take precedence over broad parent-subject matches
+    // (e.g. "FPGA Architecture" under "Electronics Engineering" must pick fpga_vlsi over generic Op-Amp circuits).
+    const totalScore = (topicScore * 10) + subjScore;
+    if (totalScore > bestScore) {
+      bestScore = totalScore;
       bestDomain = domain;
     }
   }
 
-  if (bestDomain && bestScore >= 6) {
-    // 1. Randomly shuffle available domain questions so no two test sessions start with the same sequence
-    const domainQuestions = [...bestDomain.questions].sort(() => Math.random() - 0.5);
+  if (bestDomain && bestScore >= 12) {
+    // 1. Prioritize questions mentioning the assigned topic tokens, shuffling within equal relevance
+    const topicTokens = lower.split(/[\s,()/-]+/).filter(w => w.length >= 3);
+    const domainQuestions = [...bestDomain.questions]
+      .map(q => {
+        const hay = `${q.questionText || ''} ${(q.expectedKeywords || []).join(' ')}`.toLowerCase();
+        const rel = topicTokens.reduce((acc, tok) => acc + (hay.includes(tok) ? 1 : 0), 0);
+        return { q, rel, rnd: Math.random() };
+      })
+      .sort((a, b) => (b.rel - a.rel) || (a.rnd - b.rnd))
+      .map(item => item.q);
     const qList = [];
     
     // Add domain questions
     domainQuestions.forEach((base, idx) => {
-      qList.push(normalizeQuestion(base, qList.length, cleanTopic));
+      qList.push({ ...normalizeQuestion(base, qList.length, cleanTopic, cleanSubj), sourceType: 'offline_ontology' });
     });
 
     // 2. If more questions needed than in the base pool, synthesize domain-accurate analytical variations
@@ -2090,7 +2196,7 @@ export function generateOfflineDeepQuestions(rawTopic, targetCount = 10, documen
           hints: base.hints ? base.hints.map(h => `${h}`) : null
         };
 
-        qList.push(normalizeQuestion(variantQ, qList.length, cleanTopic));
+        qList.push({ ...normalizeQuestion(variantQ, qList.length, cleanTopic, cleanSubj), sourceType: 'offline_ontology' });
         variantCounter++;
       }
     }

@@ -591,11 +591,11 @@ export function autoDetectConcepts(subjectName = '', topicName = '') {
   }
 
   // 2. Synthesize domain-grounded concept progression based on analytical semantic cues
-  const isNeuro = /neuro|brain|synap|axon|action potential|electrophysiology|ion channel|nernst|hodgkin|patch.?clamp|dendrit|refractory/i.test(combined);
-  const isCS = /code|software|program|data|algorithm|database|cloud|network|security|web|os|compiler|ai|machine learning|mlops/i.test(combined);
-  const isComm = /communication|telecom|signal|rf|antenna|modulation|wireless|cellular|radar/i.test(combined);
-  const isEngineering = /mechanical|aerospace|civil|electrical|electronics|circuit|thermal|fluid|structure|materials|robotics/i.test(combined);
-  const isScience = /physics|chemistry|biology|quantum|optics|genetics|cell|organic|molecule|particle|kinetics/i.test(combined);
+  const isNeuro = /\b(?:neuro|brain|synap|axon|action potential|electrophysiology|ion channel|nernst|hodgkin|patch.?clamp|dendrit|refractory)/i.test(combined);
+  const isCS = /\b(?:code|software|program|data|algorithm|database|cloud|network|security|web|os|compiler|ai|machine learning|mlops)\b/i.test(combined);
+  const isComm = /\b(?:communication|telecom|signal|rf|antenna|modulation|wireless|cellular|radar)\b/i.test(combined);
+  const isEngineering = /\b(?:mechanical|aerospace|civil|electrical|electronics|mosfet|cmos|circuit|thermal|fluid|structure|materials|robotics)/i.test(combined);
+  const isScience = /\b(?:physics|chemistry|biology|quantum|optics|photonics|genetics|cell|organic|molecule|particle|kinetics)/i.test(combined);
   const isBusiness = /finance|management|economics|marketing|accounting|market|supply chain|stock|corporate/i.test(combined);
   const isLaw = /law|legal|constitutional|court|rights|contract|justice|statute|jurisprudence/i.test(combined);
 

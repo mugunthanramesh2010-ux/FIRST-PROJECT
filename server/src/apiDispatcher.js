@@ -525,10 +525,11 @@ export async function handleApiRequest(pathname, method, body, headers = {}) {
 
   // 9. UNIFIED AI QUESTION GENERATION (/api/ai/generate proxy — Single Model + Knowledge Grounded + Validated)
   if (pathname === '/api/ai/generate' && method === 'POST') {
-    const { topic = 'Core Principles', count = 5, subject, documentContext = '', strictDocumentOnly = false } = body;
+    const { topic = 'Core Principles', count = 5, subject, documentContext = '', strictDocumentOnly = false, conceptId = '', concept = '', previousQuestions = [] } = body;
     const targetCount = Math.min(50, Math.max(1, parseInt(count, 10) || 5));
     const cleanTopic = (topic || subject || 'Core Principles').trim();
     const cleanSubject = (subject || body.subjectName || cleanTopic).trim();
+    const targetConcept = (conceptId || concept || cleanTopic).trim();
 
     // Acquire verified knowledge first (document / persisted KB / registry)
     const acq = await dynamicKnowledgeBase.acquireTopicKnowledge({
@@ -550,15 +551,21 @@ export async function handleApiRequest(pathname, method, body, headers = {}) {
     // Single active model (llama3.2:latest) with bounded context window num_ctx: 2048
     const localModel = modelRegistry.getModelForRole('reasoning') || SINGLE_ACTIVE_MODEL;
     const validatedQuestions = [];
-    const seenTexts = new Set();
+    const priorSeed = Array.isArray(previousQuestions)
+      ? previousQuestions.map(q => (typeof q === 'string' ? { questionText: q } : q)).filter(Boolean)
+      : [];
+    const seenTexts = new Set(priorSeed.map(q => String(q.questionText || '').toLowerCase()).filter(Boolean));
 
     try {
+      const batchSize = Math.min(targetCount, 4);
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 14000);
+      const timeoutMs = Math.min(45000, Math.max(22000, batchSize * 7000));
+      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
-      const prompt = `You are a distinguished university oral viva examiner in "${cleanSubject}" on topic "${cleanTopic}".
+      const prompt = `You are a distinguished university oral viva examiner in "${cleanSubject}" on topic "${cleanTopic}" (focus concept: "${targetConcept}").
 ${kbEvidence ? `AUTHORITATIVE REFERENCE PASSAGES (MUST GROUND IN THESE):\n${kbEvidence}\n` : ''}
-Generate ${Math.min(targetCount, 5)} distinct, concept-specific viva examination questions.
+${priorSeed.length > 0 ? `DO NOT REPEAT THESE PREVIOUS QUESTIONS:\n${priorSeed.slice(-5).map(p => `- ${p.questionText}`).join('\n')}\n` : ''}
+Generate ${batchSize} distinct, concept-specific viva examination questions strictly on "${cleanSubject} -> ${cleanTopic}".
 Rules: NO generic templates, NO repeated concepts, 4 plausible options if MCQ, valid answer key, 4 progressive hints.
 Return STRICT JSON:
 {
@@ -589,7 +596,7 @@ Return STRICT JSON:
           options: {
             temperature: 0.35,
             num_ctx: 2048,
-            num_predict: 1200,
+            num_predict: Math.min(1800, Math.max(600, batchSize * 380)),
             top_p: 0.9
           }
         })
@@ -606,21 +613,29 @@ Return STRICT JSON:
               id: `q_ai_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
               subject: cleanSubject,
               topic: cleanTopic,
-              concept: rawQ.concept || cleanTopic
+              concept: rawQ.concept || targetConcept,
+              sourceType: 'ollama_single_validated'
             };
+            const crossCheck = dynamicKnowledgeBase.checkCrossSubjectMismatch(
+              cleanSubject,
+              cleanTopic,
+              `${candidate.questionText || ''} ${(candidate.options || []).join(' ')}`
+            );
+            if (crossCheck.contaminated) continue;
             const val = outputValidator.validate(candidate, {
               subject: cleanSubject,
               topic: cleanTopic,
-              previouslyAskedQuestions: validatedQuestions
+              previouslyAskedQuestions: [...priorSeed, ...validatedQuestions]
             });
-            const dup = duplicateDetector.checkDuplicate(candidate, validatedQuestions, {
+            const dup = duplicateDetector.checkDuplicate(candidate, [...priorSeed, ...validatedQuestions], {
               subject: cleanSubject,
               topic: cleanTopic
             });
             if (val.isValid && !dup.isDuplicate) {
-              duplicateDetector.recordFingerprint(val.sanitizedQuestion, { subject: cleanSubject, topic: cleanTopic });
-              validatedQuestions.push(val.sanitizedQuestion);
-              seenTexts.add(val.sanitizedQuestion.questionText.toLowerCase());
+              const accepted = { ...val.sanitizedQuestion, sourceType: 'ollama_single_validated' };
+              duplicateDetector.recordFingerprint(accepted, { subject: cleanSubject, topic: cleanTopic });
+              validatedQuestions.push(accepted);
+              seenTexts.add(accepted.questionText.toLowerCase());
             }
           }
         }
@@ -629,17 +644,29 @@ Return STRICT JSON:
       // Fall back cleanly to deterministic validated synthesis below (never invoke a 2nd AI model)
     }
 
-    // Fill remaining count using deterministic domain/document-grounded generator (zero duplicates)
+    // Fill remaining count using deterministic domain/document-grounded generator (subject-locked & zero duplicates)
     if (validatedQuestions.length < targetCount) {
       const remaining = targetCount - validatedQuestions.length;
       const domainQuestions = generateOfflineDeepQuestions(cleanTopic, targetCount, documentContext || kbEvidence, cleanSubject);
       for (const dq of domainQuestions) {
         if (validatedQuestions.length >= targetCount) break;
-        const dup = duplicateDetector.checkDuplicate(dq, validatedQuestions, { subject: cleanSubject, topic: cleanTopic });
-        if (!dup.isDuplicate && !seenTexts.has((dq.questionText || '').toLowerCase())) {
-          duplicateDetector.recordFingerprint(dq, { subject: cleanSubject, topic: cleanTopic });
-          validatedQuestions.push(dq);
-          seenTexts.add((dq.questionText || '').toLowerCase());
+        const normalizedDq = { ...dq, subject: cleanSubject, topic: cleanTopic, sourceType: 'offline_ontology' };
+        const crossCheck = dynamicKnowledgeBase.checkCrossSubjectMismatch(
+          cleanSubject,
+          cleanTopic,
+          `${normalizedDq.questionText || ''} ${(normalizedDq.options || []).join(' ')}`
+        );
+        if (crossCheck.contaminated) continue;
+        const val = outputValidator.validate(normalizedDq, {
+          subject: cleanSubject,
+          topic: cleanTopic,
+          previouslyAskedQuestions: [...priorSeed, ...validatedQuestions]
+        });
+        const dup = duplicateDetector.checkDuplicate(normalizedDq, [...priorSeed, ...validatedQuestions], { subject: cleanSubject, topic: cleanTopic });
+        if (val.isValid && !dup.isDuplicate && !seenTexts.has((normalizedDq.questionText || '').toLowerCase())) {
+          duplicateDetector.recordFingerprint(normalizedDq, { subject: cleanSubject, topic: cleanTopic });
+          validatedQuestions.push(normalizedDq);
+          seenTexts.add((normalizedDq.questionText || '').toLowerCase());
         }
       }
       // If still short and more variants are needed from registry/synthesizer
@@ -650,14 +677,16 @@ Return STRICT JSON:
         const pkg = GenerateAcademicQuestionPackage({
           subjectName: cleanSubject,
           topic: cleanTopic,
+          concept: targetConcept,
           documentContext: documentContext || kbEvidence,
           index: extraIdx++
         });
         if (pkg && pkg.valid) {
-          const dup = duplicateDetector.checkDuplicate(pkg, validatedQuestions, { subject: cleanSubject, topic: cleanTopic });
+          const taggedPkg = { ...pkg, subject: cleanSubject, topic: cleanTopic, sourceType: 'offline_ontology' };
+          const dup = duplicateDetector.checkDuplicate(taggedPkg, [...priorSeed, ...validatedQuestions], { subject: cleanSubject, topic: cleanTopic });
           if (!dup.isDuplicate) {
-            duplicateDetector.recordFingerprint(pkg, { subject: cleanSubject, topic: cleanTopic });
-            validatedQuestions.push(pkg);
+            duplicateDetector.recordFingerprint(taggedPkg, { subject: cleanSubject, topic: cleanTopic });
+            validatedQuestions.push(taggedPkg);
           }
         }
       }
@@ -667,7 +696,7 @@ Return STRICT JSON:
       status: 200,
       body: {
         success: true,
-        provider: validatedQuestions.some(q => q.sourceType !== 'offline_ontology') ? 'ollama_single_validated' : 'offline_ontology',
+        provider: validatedQuestions.some(q => q.sourceType === 'ollama_single_validated') ? 'ollama_single_validated' : 'offline_ontology',
         model: localModel,
         data: {
           questions: validatedQuestions.slice(0, targetCount)
