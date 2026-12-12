@@ -489,7 +489,7 @@ it('23. No answer-key leakage during active assessments', () => {
 });
 
 // 24. Preservation of authentication, timers, marks, session state and existing UI behavior
-it('24. Preservation of authentication, timers, marks, session state and existing UI behavior', () => {
+await itAsync('24. Preservation of authentication, timers, marks, session state and existing UI behavior', async () => {
   // 1. Authentication
   const authStaff = accountService.authenticate('faculty', 'faculty123');
   assert.ok(authStaff.success, 'Faculty authentication preserved');
@@ -499,9 +499,24 @@ it('24. Preservation of authentication, timers, marks, session state and existin
   assert.ok(authStudent.success, 'Student authentication preserved');
   assert.strictEqual(authStudent.user.section, 'B');
 
+  // Ensure a self-contained published assessment exists for student_b (independent of local Viva_Records fixtures)
+  const testAsg = await assessmentManager.createAssessment({
+    title: 'Preservation Verification Assessment',
+    subject: 'Biotechnology',
+    topic: 'Bioreactor Design',
+    concepts: ['Oxygen Transfer'],
+    department: authStudent.user.department || 'All',
+    classYear: authStudent.user.year || 'III',
+    targetSections: [authStudent.user.section || 'B'],
+    questionCount: 2,
+    questionFormats: ['mcq'],
+    durationMinutes: 15,
+    totalMarks: 100
+  }, authStaff.user);
+
   // 2. Server timers & Session state
-  const attempt = assessmentManager.startAttempt('asg_1793129737140_hbx1w', authStudent.user, { ip: '127.0.0.1' });
-  assert.ok(attempt.success);
+  const attempt = assessmentManager.startAttempt(testAsg.id, authStudent.user, { ip: '127.0.0.1' });
+  assert.ok(attempt.success, 'Start attempt must succeed');
   assert.ok(attempt.remainingSeconds > 0, 'Server timer must be positive');
   assert.ok(attempt.watermark.maskedStudentId.startsWith('STU-***'), 'Watermark must be present');
 
