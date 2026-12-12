@@ -5,7 +5,9 @@
 
 import { accountService } from './services/accounts.js';
 import { sessionService } from './services/sessions.js';
-import { modelRegistry } from './ai/modelRegistry.js';
+import { modelRegistry, SINGLE_ACTIVE_MODEL } from './ai/modelRegistry.js';
+import { outputValidator } from './ai/outputValidator.js';
+import { duplicateDetector } from './ai/duplicateDetector.js';
 import { modelHealth } from './ai/modelHealth.js';
 import { contextBuilder } from './ai/contextBuilder.js';
 import { questionGenerator } from './ai/questionGenerator.js';
@@ -24,6 +26,8 @@ import { assessmentManager } from './services/assessmentManager.js';
 import { conceptGraphEngine } from './ai/conceptGraphEngine.js';
 import { adaptiveStudentIntelligence } from './ai/adaptiveStudentIntelligence.js';
 import { selfLearningService } from './services/selfLearningService.js';
+import { dynamicKnowledgeBase } from './ai/dynamicKnowledgeBase.js';
+import { GenerateAcademicQuestionPackage } from '../../src/services/academicAssessmentEngine.js';
 
 export async function handleApiRequest(pathname, method, body, headers = {}) {
   // Extract session token from Authorization header or Cookie
@@ -215,7 +219,92 @@ export async function handleApiRequest(pathname, method, body, headers = {}) {
     const payload = contentPayload !== undefined ? contentPayload : textContent;
 
     const result = documentProcessor.processDocument(facultyId, subjectId, filename, payload, metadata);
+
+    // Automatically expand DynamicKnowledgeBase when subject + topic are provided
+    if (result.success && result.chunks?.length > 0 && metadata?.subject && metadata?.topic) {
+      const kbRes = dynamicKnowledgeBase.ingestDocumentKnowledge(
+        metadata.subject,
+        metadata.topic,
+        result.chunks,
+        {
+          subjectId,
+          interdisciplinary: Boolean(metadata.interdisciplinary)
+        }
+      );
+      if (!kbRes.success && kbRes.error === 'CROSS_SUBJECT_CONTAMINATION') {
+        // Purge contaminated file & chunks immediately so it can never pollute retrieval
+        documentProcessor.removeDocument(facultyId, subjectId, result.filename || filename);
+        return {
+          status: 400,
+          body: {
+            success: false,
+            error: kbRes.error,
+            message: kbRes.message,
+            foreignDomain: kbRes.foreignDomain,
+            matchedForeignTerms: kbRes.matchedForeignTerms
+          }
+        };
+      }
+      if (kbRes.success && kbRes.knowledge) {
+        result.knowledgeAcquired = {
+          topic: kbRes.knowledge.topic,
+          subject: kbRes.knowledge.subject,
+          evidenceStatus: kbRes.knowledge.evidenceStatus,
+          concepts: kbRes.knowledge.concepts.map(c => c.name),
+          learningObjectives: kbRes.knowledge.learningObjectives,
+          technicalTerminology: kbRes.knowledge.knowledgeDimensions?.technicalTerminology || []
+        };
+      }
+    }
+
     return { status: 200, body: result };
+  }
+
+  // 6b-ext. DYNAMIC TOPIC KNOWLEDGE ACQUISITION & INSPECTION APIS
+  if (pathname === '/api/knowledge/acquire' && method === 'POST') {
+    const facultyId = session?.username || body.facultyId || 'FACULTY_DEFAULT';
+    const acqRes = await dynamicKnowledgeBase.acquireTopicKnowledge({
+      subject: body.subject || body.subjectName,
+      topic: body.topic,
+      subjectId: body.subjectId || '',
+      facultyId,
+      documentContext: body.documentContext || '',
+      referencePassages: body.referencePassages || [],
+      staffSyllabus: body.staffSyllabus || '',
+      interdisciplinary: Boolean(body.interdisciplinary),
+      useOllama: body.useOllama !== false,
+      requireVerifiedKnowledge: body.requireVerifiedKnowledge !== false,
+      timeoutMs: body.timeoutMs || 20000
+    });
+    return {
+      status: acqRes.adequateKnowledge ? 200 : (acqRes.error === 'CROSS_SUBJECT_CONTAMINATION' ? 400 : 200),
+      body: {
+        success: Boolean(acqRes.adequateKnowledge),
+        ...acqRes
+      }
+    };
+  }
+
+  if (pathname === '/api/knowledge/inspect' && (method === 'GET' || method === 'POST')) {
+    const subj = body.subject || body.subjectName || headers['x-subject'];
+    const top = body.topic || headers['x-topic'];
+    const kb = dynamicKnowledgeBase.getTopicKnowledge(subj, top);
+    return {
+      status: kb ? 200 : 404,
+      body: kb ? { success: true, knowledge: kb } : { success: false, error: 'TOPIC_KNOWLEDGE_NOT_FOUND' }
+    };
+  }
+
+  if (pathname === '/api/knowledge/update' && method === 'POST') {
+    if (session && session.role !== 'faculty') {
+      return { status: 403, body: { success: false, error: 'Only faculty may modify topic knowledge entries.' } };
+    }
+    const updRes = dynamicKnowledgeBase.updateTopicKnowledge(
+      body.subject || body.subjectName,
+      body.topic,
+      body.updates || {}
+    );
+    return { status: updRes.success ? 200 : 404, body: updRes };
   }
 
   // 6b. LIST & INSPECT PROCESSED DOCUMENTS
@@ -309,6 +398,100 @@ export async function handleApiRequest(pathname, method, body, headers = {}) {
     return { status: 200, body: { success: true, ...adRes } };
   }
 
+  // 6g. DYNAMIC ADAPTIVE NEXT-QUESTION GENERATION ACROSS ANY TOPIC
+  if (pathname === '/api/ai/adaptive/next-question' && method === 'POST') {
+    const studentId = session?.username || body.studentId || 'STUDENT';
+    const {
+      subject,
+      topic,
+      question,
+      studentAnswer,
+      isCorrect,
+      hintsUsed = 0,
+      responseTimeSeconds = 30,
+      previousQuestions = [],
+      questionType = 'mcq',
+      isStudentFacing = true
+    } = body;
+
+    const adRes = adaptiveStudentIntelligence.processAnswerAndPlanNext({
+      studentId,
+      subject,
+      topic,
+      question: question || { id: 'q_init', concept: body.concept || topic, format: 'Theory' },
+      studentAnswer,
+      isCorrect: Boolean(isCorrect),
+      hintsUsed,
+      responseTimeSeconds
+    });
+
+    const acq = await dynamicKnowledgeBase.acquireTopicKnowledge({
+      subject,
+      topic,
+      facultyId: body.facultyId || 'FACULTY_DEFAULT',
+      documentContext: body.documentContext || '',
+      useOllama: false
+    });
+
+    const concepts = acq.adequateKnowledge && acq.knowledge?.concepts?.length > 0 ? acq.knowledge.concepts : [];
+    const seenTexts = new Set((previousQuestions || []).map(pq => String(pq.questionText || pq.text || '').toLowerCase().trim()));
+    const studentState = adaptiveStudentIntelligence.getStudentState(studentId, subject, topic);
+
+    let chosenConcept = null;
+    const currentConceptName = question?.concept || question?.conceptId || adRes.adaptiveDecision?.targetConcept || '';
+    if (concepts.length > 0) {
+      if (adRes.adaptiveDecision?.action === 'REMEDIATE_SIMPLIFIED' || adRes.adaptiveDecision?.action === 'DIAGNOSTIC_RETRY') {
+        chosenConcept = concepts.find(c =>
+          c.name === currentConceptName ||
+          c.name.toLowerCase().includes(currentConceptName.toLowerCase()) ||
+          currentConceptName.toLowerCase().includes(c.name.toLowerCase())
+        ) || concepts[0];
+      } else {
+        // Student succeeded -> progress to next unvisited / lowest-mastery concept in the same topic
+        const scored = [...concepts].sort((a, b) => {
+          const mA = studentState.conceptMastery[a.name]?.pMastery ?? 0;
+          const mB = studentState.conceptMastery[b.name]?.pMastery ?? 0;
+          return mA - mB;
+        });
+        chosenConcept = scored.find(c =>
+          c.name !== currentConceptName &&
+          !c.name.toLowerCase().includes(currentConceptName.toLowerCase())
+        ) || scored[0];
+      }
+    }
+
+    const pkg = GenerateAcademicQuestionPackage({
+      subjectName: subject,
+      topic,
+      concept: chosenConcept?.name || adRes.adaptiveDecision?.targetConcept || topic,
+      learningObjective: chosenConcept?.learningObjective || '',
+      questionType,
+      difficulty: adRes.adaptiveDecision?.recommendedDifficulty || 'Intermediate',
+      referencePassages: chosenConcept?.evidencePassages || acq.knowledge?.passages || [],
+      documentContext: body.documentContext || '',
+      index: (previousQuestions?.length || 0) + 1,
+      seenFingerprints: seenTexts
+    });
+
+    let deliveredQuestion = pkg;
+    if (isStudentFacing && pkg && pkg.valid) {
+      const { correctIndex, modelAnswer, rubric, distractorRationales, optionsRationale, ...sanitized } = pkg;
+      deliveredQuestion = sanitized;
+    }
+
+    return {
+      status: pkg?.valid ? 200 : 400,
+      body: {
+        success: Boolean(pkg?.valid),
+        topicLocked: true,
+        adaptiveStep: adRes,
+        selectedConcept: chosenConcept?.name || pkg?.concept || topic,
+        nextQuestion: deliveredQuestion,
+        error: pkg?.error || null
+      }
+    };
+  }
+
   // 7. ANTI-MALPRACTICE EVENT LOGGING
   if (pathname === '/api/anti-cheat/event' && method === 'POST') {
     const { eventType, eventData = {}, sessionId } = body;
@@ -322,53 +505,73 @@ export async function handleApiRequest(pathname, method, body, headers = {}) {
     return { status: 200, body: result };
   }
 
-  // 8. OLLAMA STATUS CHECK
+  // 8. OLLAMA STATUS CHECK (Single Active Model Architecture)
   if (pathname === '/api/ollama/status' && method === 'GET') {
     const discovery = await modelRegistry.discoverModels();
     const isOnline = discovery.available && discovery.installedModels.length > 0;
-    const activeModel = modelRegistry.getModelForRole('fast') || modelRegistry.getModelForRole('reasoning') || 'llama3.2:1b';
+    const activeModel = modelRegistry.getModelForRole('reasoning') || SINGLE_ACTIVE_MODEL;
     return {
       status: 200,
       body: {
         available: isOnline,
-        models: discovery.installedModels || [],
+        singleModelArchitecture: true,
+        models: isOnline ? [activeModel] : [],
+        installedModels: discovery.installedModels || [],
         activeModel: isOnline ? activeModel : null,
         provider: isOnline ? 'ollama' : 'offline_ontology'
       }
     };
   }
 
-  // 9. UNIFIED AI QUESTION GENERATION (/api/ai/generate proxy)
+  // 9. UNIFIED AI QUESTION GENERATION (/api/ai/generate proxy — Single Model + Knowledge Grounded + Validated)
   if (pathname === '/api/ai/generate' && method === 'POST') {
-    const { topic = 'Core Principles', count = 5, subject, model, documentContext = '' } = body;
+    const { topic = 'Core Principles', count = 5, subject, documentContext = '', strictDocumentOnly = false } = body;
     const targetCount = Math.min(50, Math.max(1, parseInt(count, 10) || 5));
     const cleanTopic = (topic || subject || 'Core Principles').trim();
+    const cleanSubject = (subject || body.subjectName || cleanTopic).trim();
 
-    // 1. If local Ollama is active, attempt a fast single-prompt batch generation (max 6s timeout)
-    const localModel = model || 'llama3.2:1b';
+    // Acquire verified knowledge first (document / persisted KB / registry)
+    const acq = await dynamicKnowledgeBase.acquireTopicKnowledge({
+      subject: cleanSubject,
+      topic: cleanTopic,
+      facultyId: session?.username || body.facultyId || 'FACULTY_DEFAULT',
+      documentContext,
+      useOllama: false
+    });
+
+    if (acq.error === 'CROSS_SUBJECT_CONTAMINATION') {
+      return { status: 400, body: { success: false, error: acq.error, message: acq.message } };
+    }
+
+    const kbEvidence = acq.adequateKnowledge && acq.knowledge?.passages?.length > 0
+      ? acq.knowledge.passages.slice(0, 4).map(p => `[${p.sourceFile || 'Ref'}, p.${p.pageNumber || 1}] ${p.text}`).join('\n')
+      : (documentContext ? documentContext.slice(0, 1500) : '');
+
+    // Single active model (llama3.2:latest) with bounded context window num_ctx: 2048
+    const localModel = modelRegistry.getModelForRole('reasoning') || SINGLE_ACTIVE_MODEL;
+    const validatedQuestions = [];
+    const seenTexts = new Set();
+
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 6000); // 6s max budget
+      const timeoutId = setTimeout(() => controller.abort(), 14000);
 
-      const prompt = `You are a distinguished university oral viva examiner on "${cleanTopic}".
-Generate exactly ${targetCount} rigorous viva examination questions.
-Format your response STRICTLY as valid JSON:
+      const prompt = `You are a distinguished university oral viva examiner in "${cleanSubject}" on topic "${cleanTopic}".
+${kbEvidence ? `AUTHORITATIVE REFERENCE PASSAGES (MUST GROUND IN THESE):\n${kbEvidence}\n` : ''}
+Generate ${Math.min(targetCount, 5)} distinct, concept-specific viva examination questions.
+Rules: NO generic templates, NO repeated concepts, 4 plausible options if MCQ, valid answer key, 4 progressive hints.
+Return STRICT JSON:
 {
   "topic": "${cleanTopic}",
   "questions": [
     {
-      "questionText": "Technical question statement",
+      "questionText": "Specific academic question",
       "type": "mcq",
-      "options": ["Accurate Option A", "Plausible Distractor B", "Plausible Distractor C", "Plausible Distractor D"],
+      "options": ["Option A", "Option B", "Option C", "Option D"],
       "correctIndex": 0,
       "bloomLevel": "Understanding",
-      "hints": [
-        "Hint 1: Conceptual clue",
-        "Hint 2: Governing formula clue",
-        "Hint 3: Methodological clue",
-        "Hint 4: Specific insight"
-      ],
-      "modelAnswer": "Comprehensive technical answer",
+      "hints": ["Hint 1", "Hint 2", "Hint 3", "Hint 4"],
+      "modelAnswer": "Technical answer",
       "expectedKeywords": ["keyword1", "keyword2", "keyword3"]
     }
   ]
@@ -384,8 +587,9 @@ Format your response STRICTLY as valid JSON:
           stream: false,
           format: 'json',
           options: {
-            temperature: 0.7,
-            num_predict: 2048,
+            temperature: 0.35,
+            num_ctx: 2048,
+            num_predict: 1200,
             top_p: 0.9
           }
         })
@@ -395,35 +599,78 @@ Format your response STRICTLY as valid JSON:
       if (ollamaRes.ok) {
         const raw = await ollamaRes.json();
         const parsed = JSON.parse(raw.response);
-        if (parsed?.questions && Array.isArray(parsed.questions) && parsed.questions.length > 0) {
-          return {
-            status: 200,
-            body: {
-              success: true,
-              provider: 'ollama',
-              model: localModel,
-              data: {
-                questions: parsed.questions
-              }
+        if (parsed?.questions && Array.isArray(parsed.questions)) {
+          for (const rawQ of parsed.questions) {
+            const candidate = {
+              ...rawQ,
+              id: `q_ai_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              subject: cleanSubject,
+              topic: cleanTopic,
+              concept: rawQ.concept || cleanTopic
+            };
+            const val = outputValidator.validate(candidate, {
+              subject: cleanSubject,
+              topic: cleanTopic,
+              previouslyAskedQuestions: validatedQuestions
+            });
+            const dup = duplicateDetector.checkDuplicate(candidate, validatedQuestions, {
+              subject: cleanSubject,
+              topic: cleanTopic
+            });
+            if (val.isValid && !dup.isDuplicate) {
+              duplicateDetector.recordFingerprint(val.sanitizedQuestion, { subject: cleanSubject, topic: cleanTopic });
+              validatedQuestions.push(val.sanitizedQuestion);
+              seenTexts.add(val.sanitizedQuestion.questionText.toLowerCase());
             }
-          };
+          }
         }
       }
     } catch (ollamaErr) {
-      // Ollama timeout, connection refused, or invalid JSON -> instant fallback to domain ontology
+      // Fall back cleanly to deterministic validated synthesis below (never invoke a 2nd AI model)
     }
 
-    // 2. High-speed subject-accurate offline ontology synthesis (Instant < 10ms, 100% domain pure)
-    const cleanSubject = (subject || body.subjectName || '').trim();
-    const domainQuestions = generateOfflineDeepQuestions(cleanTopic, targetCount, documentContext, cleanSubject);
+    // Fill remaining count using deterministic domain/document-grounded generator (zero duplicates)
+    if (validatedQuestions.length < targetCount) {
+      const remaining = targetCount - validatedQuestions.length;
+      const domainQuestions = generateOfflineDeepQuestions(cleanTopic, targetCount, documentContext || kbEvidence, cleanSubject);
+      for (const dq of domainQuestions) {
+        if (validatedQuestions.length >= targetCount) break;
+        const dup = duplicateDetector.checkDuplicate(dq, validatedQuestions, { subject: cleanSubject, topic: cleanTopic });
+        if (!dup.isDuplicate && !seenTexts.has((dq.questionText || '').toLowerCase())) {
+          duplicateDetector.recordFingerprint(dq, { subject: cleanSubject, topic: cleanTopic });
+          validatedQuestions.push(dq);
+          seenTexts.add((dq.questionText || '').toLowerCase());
+        }
+      }
+      // If still short and more variants are needed from registry/synthesizer
+      let extraIdx = validatedQuestions.length + 1;
+      let attempts = 0;
+      while (validatedQuestions.length < targetCount && attempts < remaining + 6) {
+        attempts++;
+        const pkg = GenerateAcademicQuestionPackage({
+          subjectName: cleanSubject,
+          topic: cleanTopic,
+          documentContext: documentContext || kbEvidence,
+          index: extraIdx++
+        });
+        if (pkg && pkg.valid) {
+          const dup = duplicateDetector.checkDuplicate(pkg, validatedQuestions, { subject: cleanSubject, topic: cleanTopic });
+          if (!dup.isDuplicate) {
+            duplicateDetector.recordFingerprint(pkg, { subject: cleanSubject, topic: cleanTopic });
+            validatedQuestions.push(pkg);
+          }
+        }
+      }
+    }
 
     return {
       status: 200,
       body: {
         success: true,
-        provider: 'offline_ontology',
+        provider: validatedQuestions.some(q => q.sourceType !== 'offline_ontology') ? 'ollama_single_validated' : 'offline_ontology',
+        model: localModel,
         data: {
-          questions: domainQuestions
+          questions: validatedQuestions.slice(0, targetCount)
         }
       }
     };

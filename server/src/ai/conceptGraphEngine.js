@@ -5,6 +5,7 @@
 // 100% OFFLINE, ZERO CLOUD.
 
 import { ACADEMIC_REGISTRY } from '../../../src/services/academicAssessmentEngine.js';
+import { dynamicKnowledgeBase } from './dynamicKnowledgeBase.js';
 
 export class ConceptGraphEngine {
   constructor() {
@@ -117,6 +118,64 @@ export class ConceptGraphEngine {
           }
           break;
         }
+      }
+    }
+
+    // 1b. If not in static registry, inspect DynamicKnowledgeBase (persisted or derived from referencePassages)
+    if (nodes.size === 0) {
+      let dynTopic = dynamicKnowledgeBase.getTopicKnowledge(cleanSubj, cleanTop);
+      if ((!dynTopic || !dynTopic.concepts?.length) && Array.isArray(referencePassages) && referencePassages.length > 0) {
+        const built = dynamicKnowledgeBase.buildTopicKnowledgeProfile(cleanSubj, cleanTop, referencePassages);
+        if (built && !built.contaminated) {
+          dynTopic = built;
+        }
+      }
+
+      if (dynTopic && Array.isArray(dynTopic.concepts) && dynTopic.concepts.length > 0) {
+        const tId = dynTopic.topicId || cleanTop.toLowerCase().replace(/[^a-z0-9]/g, '_');
+        nodes.set(tId, {
+          id: tId,
+          name: dynTopic.topic || cleanTop,
+          type: 'topic_root',
+          subject: dynTopic.subject || cleanSubj,
+          prerequisites: dynTopic.knowledgeDimensions?.prerequisites || [`Foundations of ${cleanSubj}`],
+          description: dynTopic.knowledgeDimensions?.topicDefinition || `Dynamic syllabus topic for ${cleanTop}`,
+          evidenceStatus: dynTopic.evidenceStatus || 'verified_document'
+        });
+
+        let prevCid = null;
+        dynTopic.concepts.forEach(cObj => {
+          nodes.set(cObj.id, {
+            id: cObj.id,
+            name: cObj.name,
+            type: 'core_concept',
+            topicId: tId,
+            learningObjective: cObj.learningObjective,
+            governingPrinciples: [cObj.definition].filter(Boolean),
+            equations: cObj.equations || [],
+            boundaryConditions: [],
+            questions: [],
+            studentMasteryEvidence: {
+              demonstratedCount: 0,
+              attemptCount: 0,
+              masteryProbability: 0.25,
+              uncertainty: 1.0,
+              status: 'NOT_YET_ASSESSED'
+            }
+          });
+          edges.push({ source: tId, target: cObj.id, relation: 'CONTAINS_CONCEPT', defensible: true });
+          if (prevCid) {
+            edges.push({ source: prevCid, target: cObj.id, relation: 'PREREQUISITE_FOR', defensible: true });
+          }
+          prevCid = cObj.id;
+          (cObj.commonMisconceptions || []).forEach((m, idx) => {
+            misconceptions.push({
+              id: m.id || `misc_${cObj.id}_${idx}`,
+              conceptId: cObj.id,
+              targetedMisconception: m.description
+            });
+          });
+        });
       }
     }
 

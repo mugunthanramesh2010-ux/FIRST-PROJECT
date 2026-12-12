@@ -79,18 +79,10 @@ export class AnswerAnalyser {
       };
     }
 
-    // Layer 4: Local AI Semantic Evaluation (via Ollama Reasoning / Fast Model)
+    // Layer 4: Local AI Semantic Evaluation (Single Active Model — no secondary AI review call)
     try {
       const aiEval = await this.evaluateWithLocalAI(question, rawText, hintsUsed);
       if (aiEval && aiEval.success) {
-        // High-stakes or ambiguous answer? Trigger independent review
-        if (aiEval.score >= 40 && aiEval.score <= 75) {
-          const review = await modelRouter.runIndependentReview(aiEval, question, rawText);
-          if (review.reviewed && !review.consensus) {
-            aiEval.score = review.adjustedScore;
-            aiEval.facultyNotes = `${aiEval.facultyNotes} | Independent Reviewer adjusted score to ${review.adjustedScore}: ${review.remarks}`;
-          }
-        }
         return aiEval;
       }
     } catch (aiErr) {

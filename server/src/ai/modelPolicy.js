@@ -4,7 +4,7 @@
 
 export class ModelPolicy {
   constructor() {
-    this.maxConcurrency = 2; // Maximum concurrent inferences on local CPU/GPU
+    this.maxConcurrency = 1; // Strictly 1 active single-model inference at a time to cap RAM/VRAM
     this.maxRetries = 1;
     this.zeroCloudEnforced = true;
     this.activeWorkers = 0;

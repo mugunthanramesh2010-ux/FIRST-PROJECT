@@ -3,6 +3,9 @@
 // 100% OFFLINE, ZERO CLOUD.
 
 import { validateQuestionSchema } from './questionSchemas.js';
+import { dynamicKnowledgeBase } from './dynamicKnowledgeBase.js';
+import { duplicateDetector } from './duplicateDetector.js';
+import { VerifyNumericalCalculation } from '../../../src/services/academicAssessmentEngine.js';
 
 export class OutputValidator {
   /**
@@ -40,17 +43,29 @@ export class OutputValidator {
       });
     }
 
-    // 3. Duplicate Detection Check
+    // 3. 5-Level Duplicate & Repetition Detection Check (Levels A-E)
     const history = context.previouslyAskedQuestions || [];
     const currentText = String(question.questionText || question.text || '').toLowerCase().trim();
-    const isDup = history.some(prev => {
-      const prevText = String(prev.questionText || prev.text || '').toLowerCase().trim();
-      return prevText === currentText || (currentText.length > 20 && prevText.includes(currentText.slice(0, 40)));
+    const dupCheck = duplicateDetector.checkDuplicate(question, history, {
+      subject: context.subject || question.subject || '',
+      topic: context.topic || question.topic || '',
+      concept: context.concept || question.concept || question.conceptId || '',
+      allowIntentionalRevision: Boolean(context.allowIntentionalRevision),
+      enforceUniqueObjectives: Boolean(context.enforceUniqueObjectives)
     });
 
-    if (isDup) {
+    if (dupCheck.isDuplicate) {
       checks.notDuplicate = false;
-      checks.reasons.push('Question is a duplicate of a previously asked question in this session.');
+      checks.duplicateLevel = dupCheck.level;
+      checks.reasons.push(dupCheck.reason || 'Question is a duplicate of a previously asked question in this session.');
+    }
+
+    // 3b. Deterministic Numerical Correctness Verification
+    if (question.format === 'Numerical' || question.numericalDetails) {
+      const numVal = VerifyNumericalCalculation(question);
+      if (!numVal.valid) {
+        checks.reasons.push(...(numVal.errors || ['Numerical calculation or unit validation failed.']));
+      }
     }
 
     // 4. Safe Rendering Check: Disallow raw HTML or script tags
@@ -96,6 +111,14 @@ export class OutputValidator {
     }
     if (subject.includes('biotechnology') && (qLower.includes('nuclear') || qLower.includes('radioactive'))) {
       checks.reasons.push('Cross-discipline violation: Biotechnology question discusses unrelated nuclear physics.');
+    }
+
+    const combinedCandidateText = `${qLower} ${Array.isArray(question.options) ? question.options.join(' ').toLowerCase() : ''}`;
+    const dynamicContam = dynamicKnowledgeBase.checkCrossSubjectMismatch(context.subject || '', context.topic || '', combinedCandidateText, {
+      interdisciplinary: Boolean(context.interdisciplinary)
+    });
+    if (dynamicContam.contaminated) {
+      checks.reasons.push(`Cross-discipline violation: ${dynamicContam.reason}`);
     }
 
     // 6. MCQ Quality Controls

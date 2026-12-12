@@ -67,7 +67,7 @@ export class DocumentProcessor {
     }
 
     const contentHash = this.computeHash(buffer);
-    const currentIndexVersion = '2.2.0';
+    const currentIndexVersion = '2.3.1';
     const manifestPath = path.join(dir, `${safeName}.manifest.json`);
     const chunksPath = path.join(dir, `${safeName}.chunks.json`);
 
@@ -820,9 +820,17 @@ export class DocumentProcessor {
     const chunks = [];
 
     paragraphs.forEach((p, idx) => {
-      const cleanPara = p.trim();
+      let cleanPara = p.trim();
       const pageNum = metadata.page || Math.floor(idx / 3) + 1;
-      const section = metadata.section || `Section ${idx + 1}`;
+      let section = metadata.section || `Section ${idx + 1}`;
+      const lines = cleanPara.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      const secHeader = lines[0]?.match(/^(?:(Section|Topic|Chapter|Module)(\s+\d+)?\s*:|#+\s*)(.+)$/i);
+      if (secHeader && lines.length > 1) {
+        section = secHeader[2]
+          ? `${secHeader[1].charAt(0).toUpperCase() + secHeader[1].slice(1).toLowerCase()}${secHeader[2]}: ${secHeader[3].trim()}`
+          : secHeader[3].trim();
+        cleanPara = lines.slice(1).join(' ').trim();
+      }
 
       if (cleanPara.length <= 800) {
         chunks.push({
@@ -1039,6 +1047,24 @@ export class DocumentProcessor {
     }
 
     return entries;
+  }
+
+  /**
+   * Quarantine/remove a contaminated or rejected document so its chunks cannot enter retrieval
+   */
+  removeDocument(facultyId, subjectId, filename) {
+    const dir = this.getFacultyDocDir(facultyId, subjectId);
+    const safeName = String(filename || '').replace(/[^a-zA-Z0-9_\-\.]/g, '_');
+    const targets = [
+      path.join(dir, safeName),
+      path.join(dir, `${safeName}.manifest.json`),
+      path.join(dir, `${safeName}.chunks.json`)
+    ];
+    targets.forEach(p => {
+      try {
+        if (fs.existsSync(p)) fs.unlinkSync(p);
+      } catch (e) {}
+    });
   }
 
   /**

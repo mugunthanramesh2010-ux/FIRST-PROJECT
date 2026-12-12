@@ -570,9 +570,31 @@ export const TOPIC_KNOWLEDGE_MAPS = {
 /**
  * Retrieve the fine-grained knowledge map for any subject and topic
  */
-export function getTopicKnowledgeMap(subjectName, topicName) {
+export function getTopicKnowledgeMap(subjectName, topicName, dynamicKnowledge = null, documentContext = '') {
   const normSubj = normalizeString(subjectName || '');
   const normTopic = normalizeString(topicName || '');
+
+  // 0. If dynamic knowledge (from uploaded docs / DynamicKnowledgeBase) is provided, use its concepts & DAG directly
+  if (dynamicKnowledge && Array.isArray(dynamicKnowledge.concepts) && dynamicKnowledge.concepts.length > 0) {
+    return {
+      subjectName: dynamicKnowledge.subject || subjectName || 'Academic Discipline',
+      topicId: dynamicKnowledge.topicId || normTopic.replace(/\s+/g, '_'),
+      topicName: dynamicKnowledge.topic || topicName || 'Assigned Topic',
+      description: dynamicKnowledge.knowledgeDimensions?.topicDefinition || `Acquired knowledge map for ${topicName}`,
+      concepts: dynamicKnowledge.concepts.map((c, idx) => ({
+        id: c.id || `dyn_c_${idx + 1}`,
+        name: c.name,
+        prerequisites: Array.isArray(c.prerequisites) ? c.prerequisites : (idx > 0 ? [dynamicKnowledge.concepts[idx - 1].id || `dyn_c_${idx}`] : []),
+        stage: idx === 0 ? 'Stage A (Foundation)' : (idx === 1 ? 'Stage B (Understanding)' : (idx === 2 ? 'Stage C (Application)' : 'Stage D (Analysis)')),
+        learningObjective: c.learningObjective || `Understand and apply ${c.name}`,
+        governingPrinciples: c.definition || '',
+        equations: c.equations || [],
+        evidencePassages: c.evidencePassages || [],
+        commonMisconceptions: c.commonMisconceptions || [],
+        provenance: dynamicKnowledge.evidenceStatus || 'verified_document'
+      }))
+    };
+  }
 
   if (normSubj.length >= 3 && normTopic.length >= 3) {
     for (const [sKey, sMap] of Object.entries(TOPIC_KNOWLEDGE_MAPS)) {
@@ -589,10 +611,69 @@ export function getTopicKnowledgeMap(subjectName, topicName) {
     }
   }
 
-  // Construct dynamic knowledge map for unregistered topic from ACADEMIC_REGISTRY
+  // Extract concepts dynamically from uploaded documentContext when available
+  if (documentContext && String(documentContext).trim().length > 35) {
+    const cleaned = String(documentContext).replace(/\[[^\]]+\]/g, ' ').replace(/\s+/g, ' ').trim();
+    const sents = cleaned.split(/(?<=[.!?])\s+/).map(s => s.trim()).filter(s => s.length > 25);
+    if (sents.length > 0) {
+      const docConcepts = sents.slice(0, 6).map((s, idx) => {
+        const capMatch = s.match(/\b([A-Z][a-zA-Z0-9\-]+(?:\s+[A-Za-z0-9\-]+){0,3})/);
+        const label = (capMatch && !/^(This|That|These|When|Where|While|Because|During|In|The|For)\b/.test(capMatch[1]))
+          ? capMatch[1]
+          : `${topicName || 'Topic'} Mechanism ${idx + 1}`;
+        const cid = `doc_${normalizeString(topicName || 'top').slice(0, 10)}_${idx + 1}`;
+        return {
+          id: cid,
+          name: label,
+          prerequisites: idx > 0 ? [`doc_${normalizeString(topicName || 'top').slice(0, 10)}_${idx}`] : [],
+          stage: idx === 0 ? 'Stage A (Foundation)' : (idx === 1 ? 'Stage B (Understanding)' : 'Stage C (Application)'),
+          learningObjective: `Analyze ${label}: ${s.slice(0, 110)}`,
+          governingPrinciples: s,
+          equations: [],
+          evidencePassages: [{ text: s, sourceFile: 'uploaded_document' }],
+          commonMisconceptions: [],
+          provenance: 'Uploaded Course Material'
+        };
+      });
+      return {
+        subjectName: subjectName || 'Academic Discipline',
+        topicId: normTopic.replace(/\s+/g, '_'),
+        topicName: topicName || 'Assigned Topic',
+        description: `Document-grounded knowledge map for ${topicName}`,
+        concepts: docConcepts
+      };
+    }
+  }
+
+  // Construct dynamic knowledge map from ACADEMIC_REGISTRY if topic has registered concepts
   const resolved = resolveAcademicContext({ subjectName, topic: topicName });
   const finalSubj = resolved.valid ? resolved.subjectName : (subjectName || 'Engineering');
   const finalTop = resolved.valid ? resolved.topic : (topicName || 'System Analysis');
+
+  if (resolved.valid && resolved.isRegisteredInCurriculum) {
+    const regS = Object.values(ACADEMIC_REGISTRY).find(s => normalizeString(s.name) === normalizeString(finalSubj));
+    const regT = regS && Object.values(regS.topics || {}).find(t => normalizeString(t.name) === normalizeString(finalTop));
+    if (regT && regT.concepts && Object.keys(regT.concepts).length > 0) {
+      const regEntries = Object.entries(regT.concepts);
+      return {
+        subjectName: finalSubj,
+        topicId: normalizeString(finalTop).replace(/\s+/g, '_'),
+        topicName: finalTop,
+        description: `Registry knowledge map for ${finalTop} in ${finalSubj}`,
+        concepts: regEntries.map(([cKey, cObj], idx) => ({
+          id: cKey,
+          name: cObj.name,
+          prerequisites: idx > 0 ? [regEntries[idx - 1][0]] : [],
+          stage: idx === 0 ? 'Stage A (Foundation)' : (idx === 1 ? 'Stage C (Application)' : 'Stage D (Analysis)'),
+          learningObjective: cObj.learningObjective || `Master ${cObj.name} in ${finalTop}`,
+          governingPrinciples: cObj.learningObjective || '',
+          equations: [],
+          commonMisconceptions: [],
+          provenance: 'Authoritative Curriculum Registry'
+        }))
+      };
+    }
+  }
 
   return {
     subjectName: finalSubj,
@@ -1061,10 +1142,18 @@ export function selectAdaptiveNextQuestion({
   previousQuestions = [],
   currentIndex = 0,
   requestedCount = 10,
-  sessionMode = 'fixed_count' // 'fixed_count' | 'mastery_pursuit'
+  sessionMode = 'fixed_count', // 'fixed_count' | 'mastery_pursuit'
+  dynamicKnowledge = null,
+  documentContext = ''
 }) {
-  const kMap = getTopicKnowledgeMap(subjectName, topicName);
-  const depGraph = getConceptDependencyGraph(subjectName, topicName);
+  const kMap = getTopicKnowledgeMap(subjectName, topicName, dynamicKnowledge, documentContext);
+  const depGraph = {
+    topicId: kMap.topicId,
+    topicName: kMap.topicName,
+    nodes: Object.fromEntries(kMap.concepts.map(c => [c.id, { id: c.id, name: c.name, stage: c.stage, learningObjective: c.learningObjective, prerequisites: c.prerequisites || [] }])),
+    edges: [],
+    conceptList: kMap.concepts
+  };
 
   if (masteryModel) {
     if (masteryModel.subjectName && (masteryModel.subjectName !== subjectName || masteryModel.topicName !== topicName)) {
@@ -1187,9 +1276,12 @@ export function selectAdaptiveNextQuestion({
     subjectName: kMap.subjectName || subjectName,
     topic: kMap.topicName || topicName,
     concept: targetConcept.name,
+    learningObjective: targetConcept.learningObjective || '',
     questionType: 'mixed',
     difficulty: targetStage.includes('Advanced') ? 'Advanced' : (targetStage.includes('Application') || targetStage.includes('Analysis') ? 'Intermediate' : 'Foundation'),
     format: targetFormat,
+    documentContext: documentContext || '',
+    referencePassages: targetConcept.evidencePassages || [],
     index: currentIndex + 1,
     seenQuestionIds: seenIds,
     seenFingerprints: seenFingerprints

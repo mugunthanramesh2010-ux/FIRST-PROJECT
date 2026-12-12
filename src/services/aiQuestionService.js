@@ -10,7 +10,7 @@
 // 6. Dynamic Instant Synthesizer: Questions vary dynamically on every session
 
 const OLLAMA_ENDPOINT = 'http://localhost:11434';
-const DEFAULT_LOCAL_MODEL = 'llama3.2:1b';
+const DEFAULT_LOCAL_MODEL = 'llama3.2:latest';
 
 import { DOMAIN_QUESTION_BANKS } from './domainQuestionBanks.js';
 import { UNIVERSAL_SUBJECTS, autoDetectConcepts, generateConceptGroundedQuestions } from './subjectConceptOntology.js';

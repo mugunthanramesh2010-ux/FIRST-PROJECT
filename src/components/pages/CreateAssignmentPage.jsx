@@ -194,14 +194,18 @@ export default function CreateAssignmentPage({ currentUser, onNavigate }) {
           const cleanExtracted = data.chunks
             .map(c => `[${c.sourceFile}${c.section ? ', ' + c.section : ''}${c.page ? ', p.' + c.page : ''}] ${c.text}`)
             .join('\n\n');
+          const extractedConcepts = Array.isArray(data.knowledgeAcquired?.concepts) && data.knowledgeAcquired.concepts.length > 0
+            ? data.knowledgeAcquired.concepts.join(', ')
+            : null;
           setFormData(prev => ({
             ...prev,
             documentContext: cleanExtracted,
-            uploadedFileName: file.name
+            uploadedFileName: file.name,
+            concepts: extractedConcepts || prev.concepts
           }));
           setUploadStatus({
             status: 'indexed',
-            message: `${data.chunks.length} verified academic passage(s) extracted cleanly.`
+            message: `${data.chunks.length} verified academic passage(s) extracted cleanly${extractedConcepts ? ` (${data.knowledgeAcquired.concepts.length} concepts acquired)` : ''}.`
           });
           return;
         }

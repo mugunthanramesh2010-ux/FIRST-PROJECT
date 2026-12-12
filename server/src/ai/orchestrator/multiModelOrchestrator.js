@@ -7,56 +7,72 @@
 // 4. OpenAI GPT (when configured with valid API key)
 // 100% Secure, Hidden Behind Backend, Canonical Context Enforced
 
-import { modelRegistry, TASK_ROLES } from '../modelRegistry.js';
+import { modelRegistry, TASK_ROLES, SINGLE_ACTIVE_MODEL, LEGACY_MULTI_MODEL_BACKUP } from '../modelRegistry.js';
 import { outputValidator } from '../outputValidator.js';
 import { learningMemory } from '../../services/learningMemory.js';
 
 const OLLAMA_BASE_URL = process.env.OLLAMA_HOST || 'http://127.0.0.1:11434';
-const OPENAI_BASE_URL = process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1';
 
 export class MultiModelOrchestrator {
   constructor() {
+    // Consolidated to ONE active AI model (llama3.2:latest). Other 3 integrations disabled from runtime execution.
+    this.singleActiveModel = SINGLE_ACTIVE_MODEL;
+    this.legacyBackup = LEGACY_MULTI_MODEL_BACKUP;
     this.modelInstances = [
-      { id: 'local_fast', name: 'Local Fast Model', role: TASK_ROLES.FAST, type: 'ollama', enabled: true },
-      { id: 'local_reasoning', name: 'Local Reasoning Model', role: TASK_ROLES.REASONING, type: 'ollama', enabled: true },
-      { id: 'local_review', name: 'Local Review Model', role: TASK_ROLES.REVIEW, type: 'ollama', enabled: true },
-      { id: 'cloud_gpt', name: 'OpenAI GPT Integration', role: 'gpt', type: 'openai', enabled: Boolean(process.env.OPENAI_API_KEY) }
+      { id: 'local_fast', name: 'Removed (llama3.2:1b)', role: TASK_ROLES.FAST, type: 'ollama', enabled: false, removedFromRuntime: true },
+      { id: 'local_reasoning', name: 'Primary Single AI (llama3.2:latest)', role: TASK_ROLES.REASONING, type: 'ollama', enabled: true, removedFromRuntime: false },
+      { id: 'local_review', name: 'Removed (llama3:latest)', role: TASK_ROLES.REVIEW, type: 'ollama', enabled: false, removedFromRuntime: true },
+      { id: 'cloud_gpt', name: 'Disabled Cloud GPT Integration', role: 'gpt', type: 'openai', enabled: false, removedFromRuntime: true }
     ];
     this.telemetryLogs = [];
   }
 
   /**
-   * Check configured model availability
+   * Check configured model availability (Strictly single active AI in runtime)
    */
   async getOrchestrationStatus() {
     const installed = modelRegistry.installedModels || [];
-    const hasOpenAI = Boolean(process.env.OPENAI_API_KEY);
+    const activeModel = modelRegistry.getModelForRole(TASK_ROLES.REASONING) || SINGLE_ACTIVE_MODEL;
+    const primaryOnline = installed.length > 0;
 
     return {
       ensemblePolicy: 'multi_model_defensible_selection',
+      singleModelArchitecture: true,
+      singleActiveModel: activeModel,
+      multiAiDisabled: true,
+      activeRuntimeCount: primaryOnline ? 1 : 0,
+      legacyBackup: this.legacyBackup,
       activeInstances: [
         {
           id: 'local_fast',
-          model: modelRegistry.roleAssignments[TASK_ROLES.FAST] || 'llama3.2:1b',
-          available: installed.length > 0,
+          model: 'llama3.2:1b',
+          available: false,
+          enabled: false,
+          removedFromRuntime: true,
           type: 'ollama'
         },
         {
           id: 'local_reasoning',
-          model: modelRegistry.roleAssignments[TASK_ROLES.REASONING] || 'llama3.2:latest',
-          available: installed.length > 0,
+          model: activeModel,
+          available: primaryOnline,
+          enabled: true,
+          removedFromRuntime: false,
           type: 'ollama'
         },
         {
           id: 'local_review',
-          model: modelRegistry.roleAssignments[TASK_ROLES.REVIEW] || 'llama3:latest',
-          available: installed.length > 0,
+          model: 'llama3:latest',
+          available: false,
+          enabled: false,
+          removedFromRuntime: true,
           type: 'ollama'
         },
         {
           id: 'cloud_gpt',
           model: 'gpt-4o-mini',
-          available: hasOpenAI,
+          available: false,
+          enabled: false,
+          removedFromRuntime: true,
           type: 'openai'
         }
       ]
@@ -135,13 +151,13 @@ Return STRICT JSON matching this schema:
     const start = Date.now();
     try {
       if (instance.type === 'ollama') {
-        const modelName = modelRegistry.getModelForRole(instance.role);
+        const modelName = modelRegistry.getModelForRole(TASK_ROLES.REASONING) || SINGLE_ACTIVE_MODEL;
         if (!modelName || (modelRegistry.installedModels || []).length === 0) {
           return { success: false, error: 'Ollama model not installed or offline' };
         }
 
         const controller = new AbortController();
-        const timeoutMs = options.timeoutMs || 4000;
+        const timeoutMs = options.timeoutMs || 15000;
         const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
         const res = await fetch(`${OLLAMA_BASE_URL}/api/generate`, {
@@ -155,9 +171,9 @@ Return STRICT JSON matching this schema:
             stream: false,
             format: 'json',
             options: {
-              temperature: 0.7,
-              num_ctx: 4096,
-              num_predict: 2048
+              temperature: 0.35,
+              num_ctx: 2048,
+              num_predict: 900
             }
           })
         });
@@ -179,46 +195,7 @@ Return STRICT JSON matching this schema:
       }
 
       if (instance.type === 'openai') {
-        const apiKey = options.apiKey || process.env.OPENAI_API_KEY;
-        if (!apiKey) {
-          return { success: false, error: 'OpenAI API key not configured' };
-        }
-
-        const controller = new AbortController();
-        const timeoutMs = options.timeoutMs || 5000;
-        const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
-        const res = await fetch(`${OPENAI_BASE_URL}/chat/completions`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${apiKey}`
-          },
-          signal: controller.signal,
-          body: JSON.stringify({
-            model: options.model || 'gpt-4o-mini',
-            messages: [
-              { role: 'system', content: 'You are an authoritative university oral viva examiner. Return strictly valid JSON.' },
-              { role: 'user', content: prompt }
-            ],
-            response_format: { type: 'json_object' }
-          })
-        });
-        clearTimeout(timeoutId);
-
-        if (!res.ok) {
-          return { success: false, error: `OpenAI status ${res.status}` };
-        }
-
-        const data = await res.json();
-        const parsed = JSON.parse(data.choices?.[0]?.message?.content);
-        return {
-          success: true,
-          instanceId: instance.id,
-          model: 'gpt-4o-mini',
-          durationMs: Date.now() - start,
-          candidate: parsed
-        };
+        return { success: false, error: 'Cloud GPT disabled in single-model offline architecture' };
       }
     } catch (err) {
       return {
@@ -333,56 +310,41 @@ Return STRICT JSON matching this schema:
   }
 
   /**
-   * Generate question using Four-Model Ensemble with candidate selection
+   * Generate question using ONLY ONE active AI model (no multi-AI parallel calls or failover)
    */
   async generateEnsembleQuestion(context, options = {}) {
     const canonicalPrompt = this.buildCanonicalPrompt(context);
-
-    // 1. Identify participating instances
-    const activeInstances = this.modelInstances.filter(inst => {
-      if (!inst.enabled) return false;
-      if (inst.type === 'openai') {
-        return Boolean(options.apiKey || process.env.OPENAI_API_KEY);
-      }
-      return true;
-    });
-
-    // 2. Query participating models in parallel
-    const queryPromises = activeInstances.map(inst =>
-      this.queryInstance(inst, canonicalPrompt, context, options)
-    );
-
-    const queryResults = await Promise.allSettled(queryPromises);
-
-    // 3. Process candidate responses
-    const validCandidates = [];
+    const primaryInstance = this.modelInstances.find(inst => inst.enabled && !inst.removedFromRuntime);
     const evaluationLogs = [];
 
-    queryResults.forEach((res, idx) => {
-      const inst = activeInstances[idx];
-      if (res.status === 'fulfilled' && res.value.success && res.value.candidate) {
-        const normalized = this.normalizeCandidate(res.value.candidate, context, inst.id);
+    if (primaryInstance && (modelRegistry.installedModels || []).length > 0 && options.ensembleEnabled !== false) {
+      const res = await this.queryInstance(primaryInstance, canonicalPrompt, context, options);
+      if (res.success && res.candidate) {
+        const normalized = this.normalizeCandidate(res.candidate, context, primaryInstance.id);
         if (normalized) {
           const valRes = outputValidator.validate(normalized, context);
           if (valRes.isValid) {
-            const defensibilityScore = this.scoreCandidate(normalized, context);
-            validCandidates.push({
-              candidate: normalized,
-              score: defensibilityScore,
-              instanceId: inst.id
+            const winning = valRes.sanitizedQuestion || normalized;
+            learningMemory.recordQuestion(winning, {
+              sessionType: options.sessionType || 'live_viva',
+              singleModelUsed: this.singleActiveModel,
+              participatingCount: 1
             });
-            evaluationLogs.push({ instance: inst.id, status: 'VALID', score: defensibilityScore });
-          } else {
-            evaluationLogs.push({ instance: inst.id, status: 'REJECTED', reasons: valRes.checks.reasons });
+            this.telemetryLogs.push({
+              timestamp: new Date().toISOString(),
+              topic: context.topic,
+              evaluationLogs: [{ instance: primaryInstance.id, model: this.singleActiveModel, status: 'VALID' }]
+            });
+            return winning;
           }
+          evaluationLogs.push({ instance: primaryInstance.id, status: 'REJECTED', reasons: valRes.checks.reasons });
         } else {
-          evaluationLogs.push({ instance: inst.id, status: 'FAILED_NORMALIZATION' });
+          evaluationLogs.push({ instance: primaryInstance.id, status: 'FAILED_NORMALIZATION' });
         }
       } else {
-        const errorMsg = res.status === 'fulfilled' ? res.value.error : res.reason?.message;
-        evaluationLogs.push({ instance: inst.id, status: 'EXECUTION_FAILED', error: errorMsg });
+        evaluationLogs.push({ instance: primaryInstance.id, status: 'EXECUTION_FAILED', error: res.error });
       }
-    });
+    }
 
     this.telemetryLogs.push({
       timestamp: new Date().toISOString(),
@@ -390,22 +352,7 @@ Return STRICT JSON matching this schema:
       evaluationLogs
     });
 
-    // 4. Select strongest defensible candidate
-    if (validCandidates.length > 0) {
-      validCandidates.sort((a, b) => b.score - a.score);
-      const winning = validCandidates[0].candidate;
-
-      // Safely record in persistent learning memory
-      learningMemory.recordQuestion(winning, {
-        sessionType: options.sessionType || 'live_viva',
-        ensembleWinner: winning.sourceInstance,
-        participatingCount: activeInstances.length
-      });
-
-      return winning;
-    }
-
-    // 5. If all AI models fail or offline, retrieve from persistent validated question bank or generate authentic curriculum package
+    // Deterministic validated curriculum/document knowledge fallback (NO second AI model called!)
     const cachedValid = learningMemory.getValidatedQuestion(context.subject, context.topic, context.concept, context.questionType);
     if (cachedValid) {
       return cachedValid;
@@ -423,7 +370,7 @@ Return STRICT JSON matching this schema:
         return curriculumPkg;
       }
     } catch (e) {
-      console.warn('Ensemble curriculum fallback error:', e.message);
+      console.warn('Single-model curriculum fallback error:', e.message);
     }
 
     return null;

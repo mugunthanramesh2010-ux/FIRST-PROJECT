@@ -4,6 +4,20 @@
 
 const OLLAMA_BASE_URL = process.env.OLLAMA_HOST || 'http://127.0.0.1:11434';
 
+export const SINGLE_ACTIVE_MODEL = 'llama3.2:latest';
+
+// Documented backup of legacy 4-role configuration prior to single-model consolidation
+export const LEGACY_MULTI_MODEL_BACKUP = {
+  consolidatedAt: '2026-12-12',
+  reason: 'Empirical benchmark selected llama3.2:latest (3.2B Q4_K_M, num_ctx=2048) over llama3.2:1b (failed Carnot calculation 0.375 vs 0.5 & emitted ["1","2","3","4"] MCQ options), llama3:latest (8B, 5.91 GB & 26s, failed Carnot 0.833), and cloud_gpt (requires external network).',
+  legacyRoles: {
+    fast: 'llama3.2:1b',
+    reasoning: 'llama3.2:latest',
+    review: 'llama3:latest',
+    cloud: 'gpt-4o-mini'
+  }
+};
+
 export const TASK_ROLES = {
   FAST: 'fast',
   REASONING: 'reasoning',
@@ -59,15 +73,16 @@ const MODEL_PROFILES = {
 class ModelRegistry {
   constructor() {
     this.installedModels = [];
+    // Single Active AI Architecture: all active roles map strictly to ONE model (llama3.2:latest)
     this.roleAssignments = {
-      [TASK_ROLES.FAST]: 'llama3.2:1b',
-      [TASK_ROLES.REASONING]: 'llama3.2:latest',
-      [TASK_ROLES.REVIEW]: 'llama3:latest',
+      [TASK_ROLES.FAST]: SINGLE_ACTIVE_MODEL,
+      [TASK_ROLES.REASONING]: SINGLE_ACTIVE_MODEL,
+      [TASK_ROLES.REVIEW]: SINGLE_ACTIVE_MODEL,
       [TASK_ROLES.EMBEDDING]: null,
       [TASK_ROLES.VISION]: null
     };
     this.lastDiscovered = null;
-    this.preferredModel = 'llama3.2:1b';
+    this.preferredModel = SINGLE_ACTIVE_MODEL;
   }
 
   /**
@@ -109,40 +124,32 @@ class ModelRegistry {
   }
 
   /**
-   * Intelligently map discovered models to tasks
+   * Pin ONE active model (llama3.2:latest preferred) across all tasks — never load multiple models concurrently
    */
   _recomputeAssignments() {
     const list = this.installedModels;
     if (list.length === 0) return;
 
-    // Fast model: Prefer 1b, then 1.5b, then first available
-    const fast = list.find(m => m.includes('1b') || m.includes('1.5b')) || list[0];
-    this.roleAssignments[TASK_ROLES.FAST] = fast;
+    const selected =
+      list.find(m => m === SINGLE_ACTIVE_MODEL) ||
+      list.find(m => m.includes('llama3.2:latest')) ||
+      list.find(m => m.includes('3b') || m.includes('qwen2.5:3b')) ||
+      list[0];
 
-    // Reasoning model: Prefer 3b, 7b, or standard llama3
-    const reasoning = list.find(m => m === 'llama3:latest' || m.includes('3b') || m.includes('7b') || m.includes('llama3.2:latest')) || fast;
-    this.roleAssignments[TASK_ROLES.REASONING] = reasoning;
+    this.roleAssignments[TASK_ROLES.FAST] = selected;
+    this.roleAssignments[TASK_ROLES.REASONING] = selected;
+    this.roleAssignments[TASK_ROLES.REVIEW] = selected;
+    this.roleAssignments[TASK_ROLES.VISION] = null;
+    this.roleAssignments[TASK_ROLES.EMBEDDING] = null;
 
-    // Reviewer model: A different model if available, otherwise reasoning model
-    const reviewer = list.find(m => m !== reasoning && (m.includes('llama') || m.includes('qwen'))) || reasoning;
-    this.roleAssignments[TASK_ROLES.REVIEW] = reviewer;
-
-    // Vision model: Check if llava or minicpm is installed
-    const vision = list.find(m => m.includes('llava') || m.includes('vision')) || null;
-    this.roleAssignments[TASK_ROLES.VISION] = vision;
-
-    // Embedding model: Check if nomic-embed or bge is installed
-    const embed = list.find(m => m.includes('embed') || m.includes('nomic')) || null;
-    this.roleAssignments[TASK_ROLES.EMBEDDING] = embed;
-
-    this.preferredModel = fast;
+    this.preferredModel = selected;
   }
 
   /**
-   * Get model assigned to a specific role
+   * Get the single active model (same model across all roles to prevent multi-model memory spikes)
    */
   getModelForRole(role) {
-    return this.roleAssignments[role] || this.preferredModel || 'llama3.2:1b';
+    return this.preferredModel || this.roleAssignments[role] || SINGLE_ACTIVE_MODEL;
   }
 
   /**
@@ -170,7 +177,8 @@ class ModelRegistry {
       roleAssignments: this.roleAssignments,
       preferredModel: this.preferredModel,
       lastDiscovered: this.lastDiscovered,
-      aiMode: this.installedModels.length > 0 ? 'local_ollama_orchestrated' : 'airgap_procedural_ontology',
+      aiMode: this.installedModels.length > 0 ? 'single_local_model_ollama' : 'airgap_procedural_ontology',
+      singleActiveModel: this.preferredModel,
       offlineGuaranteed: true
     };
   }

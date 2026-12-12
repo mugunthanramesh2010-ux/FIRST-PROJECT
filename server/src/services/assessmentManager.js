@@ -8,6 +8,8 @@ import { GenerateAcademicQuestionPackage, ValidateQuestion } from '../../../src/
 import { accountService } from './accounts.js';
 import { referenceRetriever } from '../ai/referenceRetriever.js';
 import { documentProcessor } from '../ai/documentProcessor.js';
+import { dynamicKnowledgeBase } from '../ai/dynamicKnowledgeBase.js';
+import { duplicateDetector } from '../ai/duplicateDetector.js';
 
 const ASSESSMENTS_DIR = path.resolve(process.cwd(), 'Viva_Records', 'Assessments');
 const ASSESSMENTS_FILE = path.join(ASSESSMENTS_DIR, 'assessments.json');
@@ -97,28 +99,58 @@ export class AssessmentManager {
     const answerDisclosurePolicy = data.answerDisclosurePolicy || 'after_submission'; // 'never' | 'after_submission' | 'after_close'
     const status = data.status || 'published'; // 'draft' | 'scheduled' | 'published' | 'closed'
 
-    // Document grounding: sanitize inline text & retrieve authoritative uploaded documents
-    let docContext = data.documentContext || '';
+    // Document grounding: sanitize inline text & preserve structured passages
+    let inlineDocContext = data.documentContext || '';
+    let docContext = '';
+    let retrievedPassages = [];
     let docVersion = 'none';
-    if (docContext) {
-      if (documentProcessor.hasBinaryOrEncodingCorruption(docContext)) {
+    if (inlineDocContext) {
+      if (documentProcessor.hasBinaryOrEncodingCorruption(inlineDocContext)) {
         throw new Error('CORRUPTED_DOCUMENT: Submitted document content contains binary archive bytes or encoding corruption. Upload via the document parser instead.');
       }
-      const cleanedChunks = documentProcessor.chunkText(docContext, data.uploadedFileName || 'inline_reference.txt', { subject, topic });
+      const cleanedChunks = documentProcessor.chunkText(inlineDocContext, data.uploadedFileName || 'inline_reference.txt', { subject, topic });
       docContext = cleanedChunks.length > 0
         ? cleanedChunks.map(c => c.text).join('\n\n')
-        : (docContext.toLowerCase().includes('[content_types]') || docContext.toLowerCase().includes('schemas.openxmlformats.org') ? '' : docContext);
-    }
-    if (!docContext) {
+        : (inlineDocContext.toLowerCase().includes('[content_types]') || inlineDocContext.toLowerCase().includes('schemas.openxmlformats.org') ? '' : inlineDocContext);
+    } else {
       const retrieval = referenceRetriever.retrievePassages(facultyUser?.username, data.subjectId || subject, topic, 5, {
         subject,
         topic,
         documentId: data.documentId || data.uploadedFileName || ''
       });
       if (retrieval.found) {
+        retrievedPassages = retrieval.passages;
         docContext = retrieval.passages.map(p => `[${p.sourceFile}, p.${p.pageNumber}] ${p.text}`).join('\n\n');
         docVersion = retrieval.passages[0]?.documentVersion || 'indexed';
       }
+    }
+
+    // Dynamic Knowledge Acquisition & Cross-Subject Verification
+    const acq = await dynamicKnowledgeBase.acquireTopicKnowledge({
+      subject,
+      topic,
+      subjectId: data.subjectId,
+      facultyId: facultyUser?.username,
+      documentContext: inlineDocContext ? docContext : '',
+      referencePassages: retrievedPassages,
+      staffSyllabus: Array.isArray(data.concepts) && data.concepts.length > 0 && !(data.concepts.length === 1 && data.concepts[0] === topic)
+        ? data.concepts.join('. ')
+        : '',
+      interdisciplinary: Boolean(data.interdisciplinary),
+      useOllama: Boolean(data.useOllama)
+    });
+
+    if (acq.error === 'CROSS_SUBJECT_CONTAMINATION') {
+      throw new Error(`CROSS_SUBJECT_CONTAMINATION: ${acq.message}`);
+    }
+
+    if (data.requireVerifiedKnowledge && !acq.adequateKnowledge) {
+      throw new Error(`INSUFFICIENT_TOPIC_KNOWLEDGE: ${acq.message}`);
+    }
+
+    if (!docContext && acq.adequateKnowledge && Array.isArray(acq.knowledge?.passages) && acq.knowledge.passages.length > 0) {
+      docContext = acq.knowledge.passages.map(p => `[${p.sourceFile}, p.${p.pageNumber || 1}] ${p.text}`).join('\n\n');
+      docVersion = acq.knowledge.knowledgeVersion || 'kb_indexed';
     }
 
     // Question package: validate provided questions or generate and validate dynamically
@@ -159,7 +191,10 @@ export class AssessmentManager {
       const seenQuestionIds = new Set();
       const formats = Array.isArray(data.questionFormats) && data.questionFormats.length > 0 ? data.questionFormats : ['mcq', 'descriptive'];
       const isBiotechSubj = /biotech|bio/i.test(subject);
-      let conceptsList = Array.isArray(data.concepts) && data.concepts.length > 0 ? data.concepts : [topic];
+      const acquiredConceptObjs = acq.adequateKnowledge && Array.isArray(acq.knowledge?.concepts) ? acq.knowledge.concepts : [];
+      let conceptsList = Array.isArray(data.concepts) && data.concepts.length > 0
+        ? data.concepts
+        : (acquiredConceptObjs.length > 0 ? acquiredConceptObjs.map(c => c.name) : [topic]);
       if (!isBiotechSubj) {
         conceptsList = conceptsList.filter(c => !/oxygen transfer|bioreactor|kla|fermentation|culture broth|sterilization/i.test(c));
         if (conceptsList.length === 0) conceptsList = [topic];
@@ -168,14 +203,20 @@ export class AssessmentManager {
       for (let i = 0; i < questionCount; i++) {
         const qFormat = formats[i % formats.length];
         const concept = conceptsList[i % conceptsList.length] || topic;
+        const matchedAcqConcept = acquiredConceptObjs[i % Math.max(1, acquiredConceptObjs.length)] || null;
+        const perQuestionRef = matchedAcqConcept?.evidencePassages?.length > 0
+          ? matchedAcqConcept.evidencePassages
+          : (acq.knowledge?.passages?.length > 0 ? [acq.knowledge.passages[i % acq.knowledge.passages.length]] : []);
 
         const qPkg = GenerateAcademicQuestionPackage({
           subjectName: subject,
           topic,
           concept,
+          learningObjective: matchedAcqConcept?.learningObjective || '',
           questionType: qFormat,
           difficulty: data.difficultyPolicy || 'Intermediate',
           documentContext: docContext,
+          referencePassages: perQuestionRef,
           index: i + 1,
           seenQuestionIds,
           seenFingerprints
@@ -211,9 +252,50 @@ export class AssessmentManager {
         if (!val.valid) {
           throw new Error(`Generated question failed validation gate: ${(val.errors || []).join(', ')}`);
         }
-        seenQuestionIds.add(qObj.id);
-        if (qObj.semanticFingerprint) seenFingerprints.add(qObj.semanticFingerprint);
-        generated.push(qObj);
+        const dupRes = duplicateDetector.checkDuplicate(qObj, generated, {
+          subject: qObj.subject,
+          topic: qObj.topic,
+          concept: qObj.concept
+        });
+        if (!dupRes.isDuplicate) {
+          duplicateDetector.recordFingerprint(qObj, { subject: qObj.subject, topic: qObj.topic, concept: qObj.concept });
+          seenQuestionIds.add(qObj.id);
+          if (qObj.semanticFingerprint) seenFingerprints.add(qObj.semanticFingerprint);
+          generated.push(qObj);
+        } else {
+          // Retry with incremented index variation so every item in the assessment stays unique
+          const retryPkg = GenerateAcademicQuestionPackage({
+            subjectName: subject,
+            topic,
+            concept,
+            questionType: qFormat,
+            difficulty: data.difficultyPolicy || 'Intermediate',
+            documentContext: docContext,
+            referencePassages: perQuestionRef,
+            index: i + 101,
+            seenQuestionIds,
+            seenFingerprints
+          });
+          if (retryPkg && retryPkg.valid) {
+            const retryObj = {
+              ...qObj,
+              id: retryPkg.id || `q_${Date.now()}_${i}_r`,
+              questionText: retryPkg.questionText,
+              options: isMcqQ ? (retryPkg.options || []) : null,
+              correctIndex: isMcqQ ? (retryPkg.correctIndex ?? 0) : undefined,
+              explanation: retryPkg.explanation,
+              hints: retryPkg.hints,
+              semanticFingerprint: retryPkg.semanticFingerprint || null
+            };
+            duplicateDetector.recordFingerprint(retryObj, { subject: retryObj.subject, topic: retryObj.topic, concept: retryObj.concept });
+            seenQuestionIds.add(retryObj.id);
+            generated.push(retryObj);
+          } else {
+            duplicateDetector.recordFingerprint(qObj, { subject: qObj.subject, topic: qObj.topic, concept: qObj.concept });
+            seenQuestionIds.add(qObj.id);
+            generated.push(qObj);
+          }
+        }
       }
       questions = generated;
     }

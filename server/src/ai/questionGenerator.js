@@ -9,20 +9,30 @@ import { outputValidator } from './outputValidator.js';
 import { QUESTION_TYPES, DIFFICULTY_LEVELS } from './questionSchemas.js';
 import { GenerateAcademicQuestionPackage } from '../../../src/services/academicAssessmentEngine.js';
 import { multiModelOrchestrator } from './orchestrator/multiModelOrchestrator.js';
+import { duplicateDetector } from './duplicateDetector.js';
+import { dynamicKnowledgeBase } from './dynamicKnowledgeBase.js';
 
 export class QuestionGenerator {
   /**
    * Generates a grounded, multimodal question
    */
   async generateQuestion(context, options = {}) {
-    // 0. Try Multi-Model Defensible Ensemble if enabled
+    // 0. Try Single Active Model Orchestrator if enabled
     try {
-      const ensembleQ = await multiModelOrchestrator.generateEnsembleQuestion(context, options);
-      if (ensembleQ) {
-        return ensembleQ;
+      const singleModelQ = await multiModelOrchestrator.generateEnsembleQuestion(context, options);
+      if (singleModelQ) {
+        const dupRes = duplicateDetector.checkDuplicate(singleModelQ, context.previouslyAskedQuestions || [], {
+          subject: context.subject,
+          topic: context.topic,
+          concept: context.conceptId
+        });
+        if (!dupRes.isDuplicate) {
+          duplicateDetector.recordFingerprint(singleModelQ, context);
+          return singleModelQ;
+        }
       }
     } catch (e) {
-      // Continue to local router / procedural fallback
+      // Continue to local router / deterministic fallback
     }
 
     const {
@@ -34,6 +44,12 @@ export class QuestionGenerator {
       questionType,
       referenceEvidence = []
     } = context;
+
+    // Include acquired Knowledge Base domain structure if available
+    const kbEntry = dynamicKnowledgeBase.getTopicKnowledge(subject, topic);
+    const kbSummary = kbEntry?.knowledgeDimensions
+      ? `\nDOMAIN KNOWLEDGE CONTEXT (${kbEntry.academicDomain || subject}):\nDefinition: ${kbEntry.knowledgeDimensions.topicDefinition}\nKey Terms: ${(kbEntry.knowledgeDimensions.technicalTerminology || []).slice(0, 8).join(', ')}\n`
+      : '';
 
     // 1. Build prompt for local Ollama model
     const evidenceText = referenceEvidence.length > 0
@@ -49,7 +65,7 @@ Concept: ${conceptId}
 Learning Objective: ${learningOutcome}
 Target Difficulty: ${targetDifficulty}
 Question Representation: ${questionType}
-${evidenceText}
+${kbSummary}${evidenceText}
 
 Generate exactly ONE rigorous viva question.
 Support multimodal blocks if appropriate:
@@ -88,26 +104,30 @@ Return STRICT JSON:
   "expectedKeywords": ["keyword1", "keyword2", "keyword3"]
 }`;
 
-    // 2. Route task to appropriate model (Reasoning model for derivations/numericals, Fast model for conceptual)
+    // 2. Execute via SINGLE active local model (bounded retries for validation/duplication; no second model!)
     const taskKey = ['derivation', 'numerical', 'circuit', 'code'].includes(questionType)
       ? TASK_TYPES.COMPLEX_REASONING_QUESTION
       : TASK_TYPES.FAST_QUESTION;
 
-    const res = await modelRouter.executeTask(taskKey, prompt, { questionType });
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const res = await modelRouter.executeTask(taskKey, prompt, { questionType });
 
-    if (res.success && res.data && res.data.questionText) {
-      const qData = res.data;
-      qData.id = `q_ai_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-      qData.conceptId = conceptId;
-      qData.topic = topic;
-      qData.subject = subject;
-      qData.referenceEvidence = referenceEvidence;
-      qData.sourceType = referenceEvidence.length > 0 ? 'reference_grounded' : 'domain_model_grounded';
-      qData.telemetry = res.telemetry;
+      if (res.success && res.data && res.data.questionText) {
+        const qData = res.data;
+        qData.id = `q_ai_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+        qData.conceptId = conceptId;
+        qData.concept = conceptId;
+        qData.topic = topic;
+        qData.subject = subject;
+        qData.referenceEvidence = referenceEvidence;
+        qData.sourceType = referenceEvidence.length > 0 ? 'reference_grounded' : 'domain_model_grounded';
+        qData.telemetry = res.telemetry;
 
-      const validation = outputValidator.validate(qData, context);
-      if (validation.isValid) {
-        return validation.sanitizedQuestion;
+        const validation = outputValidator.validate(qData, context);
+        if (validation.isValid) {
+          duplicateDetector.recordFingerprint(validation.sanitizedQuestion, context);
+          return validation.sanitizedQuestion;
+        }
       }
     }
 

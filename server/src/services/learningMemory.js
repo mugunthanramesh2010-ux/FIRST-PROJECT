@@ -117,29 +117,35 @@ export class LearningMemory {
   }
 
   /**
-   * Retrieve a validated question from shared bank matching subject, topic, concept
+   * Retrieve a validated question from shared bank matching exact/compatible subject, topic, concept
    */
   getValidatedQuestion(subject, topic, concept, questionType = 'mcq') {
     this._ensureDirectories();
     const bank = this._readJsonSafe(SHARED_BANK_FILE, []);
+    const quarantine = this._readJsonSafe(QUARANTINE_FILE, []);
+    const quarantinedIds = new Set(quarantine.map(item => item?.question?.id).filter(Boolean));
+
     const sNorm = String(subject || '').toLowerCase().trim();
     const tNorm = String(topic || '').toLowerCase().trim();
     const cNorm = String(concept || '').toLowerCase().trim();
+    if (!tNorm) return null;
 
     const matches = bank.filter(q => {
+      if (q.id && quarantinedIds.has(q.id)) return false;
+
       const qSubj = String(q.subject || '').toLowerCase().trim();
       const qTopic = String(q.topic || '').toLowerCase().trim();
       const qConcept = String(q.concept || '').toLowerCase().trim();
 
-      const subjMatch = !sNorm || qSubj.includes(sNorm) || sNorm.includes(qSubj);
-      const topicMatch = qTopic.includes(tNorm) || tNorm.includes(qTopic);
+      const subjMatch = !sNorm || qSubj === sNorm;
+      const topicMatch = qTopic === tNorm || (tNorm.length >= 4 && qTopic.length >= 4 && (qTopic.includes(tNorm) || tNorm.includes(qTopic)));
+      const conceptMatch = !cNorm || !qConcept || qConcept === cNorm || qConcept.includes(cNorm) || cNorm.includes(qConcept);
       const typeMatch = !questionType || q.type === questionType;
 
-      return subjMatch && topicMatch && typeMatch;
+      return subjMatch && topicMatch && conceptMatch && typeMatch;
     });
 
     if (matches.length > 0) {
-      // Pick least recently used or first available
       matches.sort((a, b) => (a.usageCount || 0) - (b.usageCount || 0));
       return matches[0];
     }

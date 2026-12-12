@@ -2,7 +2,7 @@
 // Central Orchestrator & Task-Based Router for Local Ollama AI Models.
 // 100% OFFLINE, ZERO CLOUD.
 
-import { modelRegistry, TASK_ROLES } from './modelRegistry.js';
+import { modelRegistry, TASK_ROLES, SINGLE_ACTIVE_MODEL } from './modelRegistry.js';
 import { modelHealth } from './modelHealth.js';
 import { taskClassifier, TASK_TYPES } from './taskClassifier.js';
 import { modelPolicy } from './modelPolicy.js';
@@ -19,7 +19,8 @@ export class ModelRouter {
   async executeTask(taskType, prompt, options = {}) {
     const startTime = Date.now();
     const requirements = taskClassifier.classify(taskType, options);
-    const assignedModel = options.modelOverride || modelRegistry.getModelForRole(requirements.role);
+    // Single-model architecture: always run the single selected active model (llama3.2:latest)
+    const assignedModel = modelRegistry.getModelForRole(TASK_ROLES.REASONING) || SINGLE_ACTIVE_MODEL;
 
     // If no models are installed or Ollama was discovered offline, fast-path to offline fallback
     if (modelRegistry.installedModels.length === 0) {
@@ -62,9 +63,9 @@ export class ModelRouter {
             format: 'json',
             options: {
               temperature: options.temperature ?? requirements.temperature,
-              num_predict: requirements.maxTokens,
+              num_predict: Math.min(900, requirements.maxTokens || 700),
               top_p: 0.9,
-              num_ctx: 4096
+              num_ctx: 2048 // Bounded KV cache keeps footprint ~2.3 GB VRAM instead of 18+ GB
             }
           };
 
@@ -91,11 +92,7 @@ export class ModelRouter {
             modelRegistry.installedModels = [];
             break;
           }
-          // If first attempt with reasoning model failed or timed out, try falling back to fast model
-          if (attempts === 1 && chosenModel !== modelRegistry.getModelForRole(TASK_ROLES.FAST)) {
-            chosenModel = modelRegistry.getModelForRole(TASK_ROLES.FAST);
-            fallbackUsed = true;
-          }
+          // Single-model guarantee: never automatically failover to another AI model!
         }
       }
 
@@ -153,46 +150,14 @@ export class ModelRouter {
   }
 
   /**
-   * Run an independent secondary review for high-impact or ambiguous answers
+   * Secondary multi-model review removed (single-AI architecture uses deterministic checks instead)
    */
   async runIndependentReview(primaryEvaluation, question, studentAnswer) {
-    const reviewerModel = modelRegistry.getModelForRole(TASK_ROLES.REVIEW);
-    if (!reviewerModel || reviewerModel === primaryEvaluation.telemetry?.model) {
-      return { reviewed: false, consensus: true, note: 'No separate review model configured' };
-    }
-
-    const reviewPrompt = `You are a Senior Academic Reviewer.
-Verify whether the following evaluation of a student's viva answer is fair, mathematically sound, and grounded in the question concept.
-
-Question: "${question.questionText || question.text}"
-Concept: "${question.conceptId || question.topic}"
-Student Answer: "${studentAnswer}"
-Primary Evaluator Result: Score ${primaryEvaluation.score}/100, Feedback: "${primaryEvaluation.feedback}"
-
-Return JSON:
-{
-  "concursWithScore": true,
-  "confidenceScore": 90,
-  "adjustedScore": 85,
-  "reviewRemarks": "Detailed analytical remark"
-}`;
-
-    const res = await this.executeTask(TASK_TYPES.INDEPENDENT_REVIEW, reviewPrompt, {
-      modelOverride: reviewerModel,
-      temperature: 0.1
-    });
-
-    if (res.success && res.data) {
-      return {
-        reviewed: true,
-        reviewerModel,
-        consensus: res.data.concursWithScore ?? true,
-        adjustedScore: res.data.adjustedScore ?? primaryEvaluation.score,
-        remarks: res.data.reviewRemarks || 'Independent review complete'
-      };
-    }
-
-    return { reviewed: false, consensus: true, error: res.error };
+    return {
+      reviewed: false,
+      consensus: true,
+      note: 'Deterministic rubric cross-check active; secondary model call disabled to avoid multi-AI overhead.'
+    };
   }
 }
 

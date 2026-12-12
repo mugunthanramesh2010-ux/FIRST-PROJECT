@@ -210,6 +210,7 @@ export default function App() {
             concept: hasBioLeak ? authTopic : (q.concept || authTopic),
             questionType: q.type || 'mcq',
             difficulty: q.difficulty || 'Intermediate',
+            documentContext: newModel?.documentContext || '',
             index: idx + 1
           }),
           index: idx,
@@ -230,6 +231,7 @@ export default function App() {
       ...newModel,
       subject: authSubject,
       topic: authTopic,
+      documentContext: newModel?.documentContext || '',
       questions: patchedQuestions
     };
 
@@ -437,7 +439,8 @@ export default function App() {
             lastEvaluation: lastEval,
             previousQuestions: questions.slice(0, nextIdx),
             currentIndex: nextIdx,
-            requestedCount: questions.length
+            requestedCount: questions.length,
+            documentContext: topicModel?.documentContext || ''
           });
           if (adaptivePkg && adaptivePkg.id) {
             targetQ = {
@@ -802,6 +805,7 @@ export default function App() {
                         const mode = assignmentItem?.mode || 'Mixed';
                         const assignmentId = assignmentItem?.id || null;
                         const model = generateUniversalTopicModel(topic, subject, targetCount, assignmentItem?.documentContext || '');
+                        model.documentContext = assignmentItem?.documentContext || '';
                         handleTopicSelected(model, subject, marks, mode, assignmentId);
                       }}
                       onViewResult={(assignment) => {
