@@ -2135,28 +2135,54 @@ export function generateOfflineDeepQuestions(rawTopic, targetCount = 10, documen
 
 // Generate questions directly from uploaded syllabus/document text
 export function generateQuestionsFromDocument(documentText, topic, count = 10) {
-  // Extract sentences and key paragraphs
+  if (!documentText || typeof documentText !== 'string') return [];
+  if (documentText.includes('\x00') || documentText.startsWith('PK\x03\x04') || documentText.startsWith('%PDF-')) {
+    return [];
+  }
+
+  // Strip container XML manifests & extract clean paragraphs
+  const isContainerMetadata = (str) => {
+    const lower = str.toLowerCase();
+    return (
+      lower.includes('[content_types]') ||
+      lower.includes('schemas.openxmlformats.org') ||
+      lower.includes('schemas.microsoft.com') ||
+      lower.includes('<types xmlns=') ||
+      lower.includes('<?xml')
+    );
+  };
+
   const paragraphs = documentText
+    .replace(/\[[^\]]+\]/g, ' ')
     .split(/\n\n+|\r\n\r\n+/)
-    .map(p => p.trim())
-    .filter(p => p.length > 40);
+    .map(p => p.replace(/\s+/g, ' ').trim())
+    .filter(p => p.length > 35 && !isContainerMetadata(p));
 
   const questions = [];
   const cleanTopic = topic || 'Uploaded Subject Material';
 
   paragraphs.slice(0, count).forEach((para, idx) => {
-    const sentences = para.split(/[.!?]+/).map(s => s.trim()).filter(s => s.length > 15);
-    const keySentence = sentences[0] || para.slice(0, 100);
+    const sentences = para.split(/(?<=[.!?])\s+/).map(s => s.trim()).filter(s => s.length > 20);
+    const keySentence = sentences[0] || para.slice(0, 140);
+    const techTerms = Array.from(new Set(
+      (keySentence.match(/\b[a-zA-Z][a-zA-Z0-9\-/]{3,}\b/g) || [])
+        .filter(w => !/^(that|this|with|from|when|where|which|while|into|about|their|these|those|must|have|been)$/i.test(w))
+    ));
+    const t1 = techTerms[0] || cleanTopic;
+    const t2 = techTerms[1] || techTerms[0] || cleanTopic;
+    const clauseMatch = keySentence.match(/\b(prevents?|governs?|requires?|determines?|produces?|increases?|reduces?|maintains?|transfers?|enables?|causes?|occurs?\s+when)\s+([^.,;]+)/i);
+    const coreAction = clauseMatch ? `${clauseMatch[1]} ${clauseMatch[2]}`.trim() : keySentence.slice(0, 110);
 
     let fOptions = null;
     let fCorrect = 0;
     if (idx % 2 === 0) {
       const rawOpts = [
-        `It states the primary technical relationship and governing conditions documented in the course material`,
-        `It suggests an arbitrary empirical constant without analytical relevance`,
-        `It assumes that dynamic parameters remain unchanged despite boundary variations`,
-        `It describes an unverified hypothesis that lacks empirical validation in the text`
-      ];
+        `It ${coreAction.replace(/^(is|are)\s+/i, 'operates so that ')}`,
+        `It removes the dependency on ${t1} so that ${t2} varies arbitrarily with zero stability impact`,
+        `It predicts the opposite limit where ${t1} completely suppresses ${t2} during nominal operation`,
+        `It treats ${t1} as an uncoupled constant that has zero influence on ${cleanTopic}`
+      ].map(o => o.charAt(0).toUpperCase() + o.slice(1));
+
       const indexed = rawOpts.map((opt, i) => ({ text: opt, isCorrect: i === 0 }));
       for (let i = indexed.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
@@ -2171,16 +2197,17 @@ export function generateQuestionsFromDocument(documentText, topic, count = 10) {
       level: (idx % 3) + 1,
       bloomLevel: idx % 3 === 0 ? 'Understanding' : idx % 3 === 1 ? 'Application' : 'Analysis',
       type: idx % 2 === 0 ? 'mcq' : 'text',
-      questionText: `Based on the uploaded course material: Explain the technical significance of "${keySentence}". How does this impact the study of ${cleanTopic}?`,
+      questionText: `Based on the uploaded course material for ${cleanTopic}: Analyze the technical role of ${t1} described in "${keySentence.slice(0, 140)}".`,
       options: fOptions,
       correctIndex: fCorrect,
+      modelAnswer: keySentence,
       hints: [
-        `Review the specific section of your uploaded study material discussing this topic.`,
-        `Identify the governing variables and relationships stated in the text.`,
-        `Consider how this concept connects to the practical application of ${cleanTopic}.`,
-        `Formulate a concise explanation highlighting the core technical rationale.`
+        `Locate the passage referencing ${t1} in the uploaded material for ${cleanTopic}.`,
+        `Examine how ${t1} connects to ${t2} within the stated mechanism.`,
+        `Consider what failure or limit occurs if ${t1} deviates from its operating condition.`,
+        `Select or articulate the relationship consistent with "${keySentence.slice(0, 60)}...".`
       ],
-      expectedKeywords: [cleanTopic.toLowerCase(), 'analysis', 'document', 'principle', 'mechanism']
+      expectedKeywords: [cleanTopic.toLowerCase(), t1.toLowerCase(), t2.toLowerCase()]
     });
   });
 

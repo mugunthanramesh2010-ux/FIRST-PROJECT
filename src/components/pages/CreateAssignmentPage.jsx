@@ -81,6 +81,7 @@ export default function CreateAssignmentPage({ currentUser, onNavigate }) {
 
   const [ollamaStatus, setOllamaStatus] = useState({ available: false, activeModel: null });
   const [loading, setLoading] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState({ status: 'idle', message: '' });
   const [createdAssessment, setCreatedAssessment] = useState(null);
   const [error, setError] = useState('');
   const [lanInfo, setLanInfo] = useState({ hostIp: '127.0.0.1', port: 5173, studentUrl: 'http://localhost:5173/' });
@@ -132,23 +133,107 @@ export default function CreateAssignmentPage({ currentUser, onNavigate }) {
     });
   };
 
-  // Handle Document Upload (PDF, PPT, DOC, TXT)
+  // Handle Document Upload (PDF, PPT, DOCX, TXT) via real format-aware backend parser
   const handleFileUpload = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    const ext = (file.name.split('.').pop() || '').toLowerCase();
+    const isBinaryFormat = ['pdf', 'docx', 'pptx', 'xlsx', 'doc', 'ppt', 'zip', 'png', 'jpg', 'jpeg'].includes(ext);
+
+    setError('');
+    setUploadStatus({ status: 'uploading', message: `Parsing ${file.name}...` });
+
+    const sanitizePlainText = (rawText) => {
+      if (!rawText || typeof rawText !== 'string') return '';
+      if (rawText.includes('\x00') || rawText.startsWith('PK\x03\x04') || rawText.startsWith('%PDF-')) {
+        return '';
+      }
+      return rawText
+        .split(/\n\s*\n/)
+        .map(p => p.trim())
+        .filter(p => {
+          const lower = p.toLowerCase();
+          return (
+            p.length > 15 &&
+            !lower.includes('[content_types]') &&
+            !lower.includes('schemas.openxmlformats.org') &&
+            !lower.includes('<types xmlns=') &&
+            !lower.includes('<?xml')
+          );
+        })
+        .join('\n\n');
+    };
+
     const reader = new FileReader();
-    reader.onload = (event) => {
+    reader.onload = async (event) => {
       const content = event.target?.result;
-      if (typeof content === 'string') {
-        setFormData(prev => ({
-          ...prev,
-          documentContext: content,
-          uploadedFileName: file.name
-        }));
+      if (typeof content !== 'string') return;
+
+      try {
+        const res = await fetch('/api/documents/upload', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            facultyId: currentUser?.regNo || currentUser?.username || 'faculty',
+            subjectId: formData.subjectId?.trim() || formData.subject?.trim() || 'GENERAL',
+            filename: file.name,
+            contentPayload: content,
+            metadata: {
+              subject: formData.subject.trim(),
+              subjectId: formData.subjectId.trim(),
+              topic: formData.topic.trim(),
+              course: formData.targetDepartment,
+              classYear: formData.targetYear,
+              targetSections: formData.targetSections
+            }
+          })
+        });
+        const data = await res.json();
+        if (data && data.success && Array.isArray(data.chunks) && data.chunks.length > 0) {
+          const cleanExtracted = data.chunks
+            .map(c => `[${c.sourceFile}${c.section ? ', ' + c.section : ''}${c.page ? ', p.' + c.page : ''}] ${c.text}`)
+            .join('\n\n');
+          setFormData(prev => ({
+            ...prev,
+            documentContext: cleanExtracted,
+            uploadedFileName: file.name
+          }));
+          setUploadStatus({
+            status: 'indexed',
+            message: `${data.chunks.length} verified academic passage(s) extracted cleanly.`
+          });
+          return;
+        }
+        const errMsg = data?.manifest?.warnings?.[0] || data?.error || `Could not extract readable academic content from ${file.name}.`;
+        setFormData(prev => ({ ...prev, documentContext: '', uploadedFileName: '' }));
+        setUploadStatus({ status: 'error', message: errMsg });
+        setError(errMsg);
+      } catch (uploadErr) {
+        if (!isBinaryFormat) {
+          const cleanLocal = sanitizePlainText(content);
+          if (cleanLocal) {
+            setFormData(prev => ({
+              ...prev,
+              documentContext: cleanLocal,
+              uploadedFileName: file.name
+            }));
+            setUploadStatus({ status: 'indexed', message: `${file.name} sanitized locally.` });
+            return;
+          }
+        }
+        const failMsg = `Document extraction requires the backend parser service for .${ext} files. Binary content was not loaded as raw text.`;
+        setFormData(prev => ({ ...prev, documentContext: '', uploadedFileName: '' }));
+        setUploadStatus({ status: 'error', message: failMsg });
+        setError(failMsg);
       }
     };
-    reader.readAsText(file);
+
+    if (isBinaryFormat) {
+      reader.readAsDataURL(file);
+    } else {
+      reader.readAsText(file);
+    }
   };
 
   // Staff Pre-Publish Question Preview & Validation
@@ -167,15 +252,20 @@ export default function CreateAssignmentPage({ currentUser, onNavigate }) {
         documentContext: formData.documentContext
       });
 
+      const validationContext = {
+        subjectName: formData.subject.trim(),
+        topic: formData.topic.trim()
+      };
+
       // Validate each question
-      pkg.questions.forEach(q => {
-        const val = ValidateQuestion(q, formData.topic.trim());
+      (pkg.questions || [pkg]).forEach(q => {
+        const val = ValidateQuestion(q, validationContext);
         if (!val.valid) {
-          throw new Error(`Question validation failure: ${val.reasons.join(', ')}`);
+          throw new Error(`Question validation failure: ${(val.errors || val.reasons || []).join(', ')}`);
         }
       });
 
-      setPreviewQuestions(pkg.questions);
+      setPreviewQuestions(pkg.questions || [pkg]);
       setPreviewModalOpen(true);
     } catch (err) {
       setError(err.message || 'Failed to generate preview questions.');
@@ -258,8 +348,9 @@ export default function CreateAssignmentPage({ currentUser, onNavigate }) {
       saveCohortAssignment({
         id: serverRes.assessment.id,
         assignmentName: formData.title.trim(),
-        subjectName: formData.title.trim(),
+        subjectName: formData.subject.trim(),
         subject: formData.subject.trim(),
+        subjectId: serverRes.assessment.subjectId,
         topic: formData.topic.trim(),
         targetYear: formData.targetYear,
         targetSection: formData.targetSections[0] || 'A',
@@ -568,10 +659,15 @@ export default function CreateAssignmentPage({ currentUser, onNavigate }) {
               </p>
               <input
                 type="file"
-                accept=".pdf,.ppt,.pptx,.doc,.docx,.txt"
+                accept=".pdf,.ppt,.pptx,.doc,.docx,.xlsx,.txt,.md,.csv"
                 onChange={handleFileUpload}
                 className="w-full text-xs text-[#718096] file:mr-4 file:py-2.5 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-[#B7791F] file:text-white hover:file:bg-[#975A16] cursor-pointer"
               />
+              {uploadStatus.status !== 'idle' && (
+                <p className={`text-xs font-medium ${uploadStatus.status === 'error' ? 'text-[#C53030]' : uploadStatus.status === 'indexed' ? 'text-[#2F855A]' : 'text-[#8B5E34]'}`}>
+                  {uploadStatus.message}
+                </p>
+              )}
             </div>
 
             {/* 6. Question Formats & Bloom's Taxonomy Levels */}

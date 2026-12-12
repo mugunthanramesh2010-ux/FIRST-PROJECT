@@ -7,6 +7,7 @@ import path from 'path';
 import { GenerateAcademicQuestionPackage, ValidateQuestion } from '../../../src/services/academicAssessmentEngine.js';
 import { accountService } from './accounts.js';
 import { referenceRetriever } from '../ai/referenceRetriever.js';
+import { documentProcessor } from '../ai/documentProcessor.js';
 
 const ASSESSMENTS_DIR = path.resolve(process.cwd(), 'Viva_Records', 'Assessments');
 const ASSESSMENTS_FILE = path.join(ASSESSMENTS_DIR, 'assessments.json');
@@ -96,12 +97,27 @@ export class AssessmentManager {
     const answerDisclosurePolicy = data.answerDisclosurePolicy || 'after_submission'; // 'never' | 'after_submission' | 'after_close'
     const status = data.status || 'published'; // 'draft' | 'scheduled' | 'published' | 'closed'
 
-    // Document grounding: check if uploaded documents / references are provided
+    // Document grounding: sanitize inline text & retrieve authoritative uploaded documents
     let docContext = data.documentContext || '';
-    if (!docContext && data.documentId) {
-      const retrieval = referenceRetriever.retrievePassages(facultyUser?.username, data.subjectId || subject, topic, 3);
+    let docVersion = 'none';
+    if (docContext) {
+      if (documentProcessor.hasBinaryOrEncodingCorruption(docContext)) {
+        throw new Error('CORRUPTED_DOCUMENT: Submitted document content contains binary archive bytes or encoding corruption. Upload via the document parser instead.');
+      }
+      const cleanedChunks = documentProcessor.chunkText(docContext, data.uploadedFileName || 'inline_reference.txt', { subject, topic });
+      docContext = cleanedChunks.length > 0
+        ? cleanedChunks.map(c => c.text).join('\n\n')
+        : (docContext.toLowerCase().includes('[content_types]') || docContext.toLowerCase().includes('schemas.openxmlformats.org') ? '' : docContext);
+    }
+    if (!docContext) {
+      const retrieval = referenceRetriever.retrievePassages(facultyUser?.username, data.subjectId || subject, topic, 5, {
+        subject,
+        topic,
+        documentId: data.documentId || data.uploadedFileName || ''
+      });
       if (retrieval.found) {
-        docContext = retrieval.passages.map(p => `[${p.sourceFile}] ${p.text}`).join('\n\n');
+        docContext = retrieval.passages.map(p => `[${p.sourceFile}, p.${p.pageNumber}] ${p.text}`).join('\n\n');
+        docVersion = retrieval.passages[0]?.documentVersion || 'indexed';
       }
     }
 
@@ -109,7 +125,7 @@ export class AssessmentManager {
     let questions = [];
     if (Array.isArray(data.questions) && data.questions.length > 0) {
       questions = data.questions.map(q => {
-        const val = ValidateQuestion(q, topic);
+        const val = ValidateQuestion(q, { subjectName: subject, topic, concept: q.concept || topic });
         if (!val.valid) {
           throw new Error(`Question validation failed: ${(val.errors || val.reasons || []).join(', ')}`);
         }
@@ -117,7 +133,10 @@ export class AssessmentManager {
           id: q.id || `q_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
           topic,
           subject,
+          concept: q.concept || topic,
+          learningObjective: q.learningObjective || '',
           type: q.type || 'mcq',
+          format: q.format || 'Theory',
           questionText: q.questionText,
           options: q.options || [],
           correctIndex: q.correctIndex !== undefined ? q.correctIndex : 0,
@@ -129,12 +148,15 @@ export class AssessmentManager {
             `Hint 4: Review key quantitative dependencies`
           ],
           bloomLevel: q.bloomLevel || 'Understanding',
+          diagramSvg: q.diagramSvg || null,
           marks: q.marks || Math.round(totalMarks / questionCount)
         };
       });
     } else {
       // Procedurally synthesize and validate guaranteed domain questions
       const generated = [];
+      const seenFingerprints = new Set();
+      const seenQuestionIds = new Set();
       const formats = Array.isArray(data.questionFormats) && data.questionFormats.length > 0 ? data.questionFormats : ['mcq', 'descriptive'];
       const isBiotechSubj = /biotech|bio/i.test(subject);
       let conceptsList = Array.isArray(data.concepts) && data.concepts.length > 0 ? data.concepts : [topic];
@@ -153,39 +175,45 @@ export class AssessmentManager {
           concept,
           questionType: qFormat,
           difficulty: data.difficultyPolicy || 'Intermediate',
-          documentContext: docContext
+          documentContext: docContext,
+          index: i + 1,
+          seenQuestionIds,
+          seenFingerprints
         });
 
+        if (!qPkg || !qPkg.valid) {
+          throw new Error(qPkg?.message || `Unable to generate validated question for ${subject} -> ${topic}: ${(qPkg?.validation?.errors || []).join(', ')}`);
+        }
+
+        const isMcqQ = (qPkg.type || qFormat) === 'mcq';
         const qObj = {
-          id: `q_${Date.now()}_${i}_${Math.random().toString(36).substring(2, 6)}`,
-          topic,
-          subject,
-          type: qFormat,
-          questionText: qPkg.questionText || `Explain the core mechanism of ${concept} in ${topic}.`,
-          options: qPkg.options || [],
-          correctIndex: qPkg.correctIndex !== undefined ? qPkg.correctIndex : 0,
-          explanation: qPkg.explanation || `Governing physical, chemical, and analytical relations of ${concept}.`,
-          hints: qPkg.hints || [
-            `Hint 1: Recall foundational principles of ${concept}`,
-            `Hint 2: Review governing equations in ${topic}`,
-            `Hint 3: Apply analytical steps`,
-            `Hint 4: Review key quantitative dependencies`
-          ],
+          id: qPkg.id || `q_${Date.now()}_${i}_${Math.random().toString(36).substring(2, 6)}`,
+          topic: qPkg.topic || topic,
+          subject: qPkg.subject || subject,
+          concept: qPkg.concept || concept,
+          learningObjective: qPkg.learningObjective || '',
+          type: qPkg.type || (qFormat === 'descriptive' ? 'text' : qFormat),
+          format: qPkg.format || 'Theory',
+          questionText: qPkg.questionText,
+          options: isMcqQ ? (qPkg.options || []) : null,
+          correctIndex: isMcqQ ? (qPkg.correctIndex ?? 0) : undefined,
+          explanation: qPkg.explanation,
+          hints: qPkg.hints,
           bloomLevel: qPkg.bloomLevel || 'Understanding',
+          diagramSvg: qPkg.diagramSvg || null,
+          expectedKeywords: qPkg.expectedKeywords || [],
+          semanticFingerprint: qPkg.semanticFingerprint || null,
+          sourceReference: qPkg.sourceReference || null,
           marks: Math.round(totalMarks / questionCount)
         };
 
-        const val = ValidateQuestion(qObj, topic);
-        if (val.valid) {
-          generated.push(qObj);
-        } else {
-          // Guaranteed validated fallback within topic
-          generated.push({
-            ...qObj,
-            questionText: `What are the governing quantitative relations of ${concept} in ${topic}?`,
-            explanation: `Governing physical, analytical, and operational relations of ${concept} in ${topic}.`
-          });
+        const val = ValidateQuestion(qObj, { subjectName: qObj.subject, topic: qObj.topic, concept: qObj.concept });
+        if (!val.valid) {
+          throw new Error(`Generated question failed validation gate: ${(val.errors || []).join(', ')}`);
         }
+        seenQuestionIds.add(qObj.id);
+        if (qObj.semanticFingerprint) seenFingerprints.add(qObj.semanticFingerprint);
+        generated.push(qObj);
       }
       questions = generated;
     }
@@ -193,12 +221,17 @@ export class AssessmentManager {
     const id = data.id || `asg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const nowIso = new Date().toISOString();
 
+    const resolvedSubjectId = data.subjectId || subject.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+    const cacheKey = `${resolvedSubjectId}::${topic.toLowerCase()}::${(Array.isArray(data.concepts) ? data.concepts.join('|') : topic).toLowerCase()}::v1::${docVersion}`;
+
     const assessment = {
       id,
       version: 1,
+      cacheKey,
+      docVersion,
       title,
       subject,
-      subjectId: data.subjectId || subject.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8),
+      subjectId: resolvedSubjectId,
       topic,
       concepts: Array.isArray(data.concepts) && data.concepts.length > 0 ? data.concepts : [topic],
       department,
@@ -278,14 +311,25 @@ export class AssessmentManager {
       updated.concepts = conceptsList;
 
       let docContext = updated.documentContext || '';
-      if (!docContext && updated.documentId) {
-        const retrieval = referenceRetriever.retrievePassages(facultyUser?.username, updated.subjectId || targetSubject, targetTopic, 3);
+      if (topicChanged || subjectChanged) {
+        docContext = updateData.documentContext || '';
+      }
+      let docVersion = updated.docVersion || 'none';
+      if (!docContext) {
+        const retrieval = referenceRetriever.retrievePassages(facultyUser?.username, updated.subjectId || targetSubject, targetTopic, 5, {
+          subject: targetSubject,
+          topic: targetTopic,
+          documentId: updated.documentId || ''
+        });
         if (retrieval.found) {
-          docContext = retrieval.passages.map(p => `[${p.sourceFile}] ${p.text}`).join('\n\n');
+          docContext = retrieval.passages.map(p => `[${p.sourceFile}, p.${p.pageNumber}] ${p.text}`).join('\n\n');
+          docVersion = retrieval.passages[0]?.documentVersion || 'indexed';
         }
       }
 
       const regenerated = [];
+      const seenFingerprints = new Set();
+      const seenQuestionIds = new Set();
       const formats = Array.isArray(updated.questionFormats) && updated.questionFormats.length > 0 ? updated.questionFormats : ['mcq'];
       for (let i = 0; i < questionCount; i++) {
         const qFormat = formats[i % formats.length];
@@ -296,30 +340,45 @@ export class AssessmentManager {
           concept,
           questionType: qFormat,
           difficulty: updated.difficultyPolicy || 'Intermediate',
-          documentContext: docContext
+          documentContext: docContext,
+          index: i + 1,
+          seenQuestionIds,
+          seenFingerprints
         });
 
+        if (!qPkg || !qPkg.valid) {
+          throw new Error(qPkg?.message || `Unable to regenerate validated question for ${targetSubject} -> ${targetTopic}`);
+        }
+
+        const isMcqQ = (qPkg.type || qFormat) === 'mcq';
         const qObj = {
-          id: `q_${Date.now()}_${i}_${Math.random().toString(36).substring(2, 6)}`,
-          topic: targetTopic,
-          subject: targetSubject,
-          type: qFormat,
-          questionText: qPkg.questionText || `Explain the core mechanism of ${concept} in ${targetTopic}.`,
-          options: qPkg.options || [],
-          correctIndex: qPkg.correctIndex !== undefined ? qPkg.correctIndex : 0,
-          explanation: qPkg.explanation || `Governing relations of ${concept} in ${targetTopic}.`,
-          hints: qPkg.hints || [
-            `Hint 1: Recall foundational principles of ${concept}`,
-            `Hint 2: Review governing equations in ${targetTopic}`,
-            `Hint 3: Apply analytical steps`,
-            `Hint 4: Review key quantitative dependencies`
-          ],
+          id: qPkg.id || `q_${Date.now()}_${i}_${Math.random().toString(36).substring(2, 6)}`,
+          topic: qPkg.topic || targetTopic,
+          subject: qPkg.subject || targetSubject,
+          concept: qPkg.concept || concept,
+          learningObjective: qPkg.learningObjective || '',
+          type: qPkg.type || (qFormat === 'descriptive' ? 'text' : qFormat),
+          format: qPkg.format || 'Theory',
+          questionText: qPkg.questionText,
+          options: isMcqQ ? (qPkg.options || []) : null,
+          correctIndex: isMcqQ ? (qPkg.correctIndex ?? 0) : undefined,
+          explanation: qPkg.explanation,
+          hints: qPkg.hints,
           bloomLevel: qPkg.bloomLevel || 'Understanding',
+          diagramSvg: qPkg.diagramSvg || null,
+          expectedKeywords: qPkg.expectedKeywords || [],
+          semanticFingerprint: qPkg.semanticFingerprint || null,
+          sourceReference: qPkg.sourceReference || null,
           marks: Math.round(totalMarks / questionCount)
         };
+        seenQuestionIds.add(qObj.id);
+        if (qObj.semanticFingerprint) seenFingerprints.add(qObj.semanticFingerprint);
         regenerated.push(qObj);
       }
       updated.questions = regenerated;
+      updated.documentContext = docContext;
+      updated.docVersion = docVersion;
+      updated.cacheKey = `${updated.subjectId || targetSubject}::${targetTopic.toLowerCase()}::${conceptsList.join('|').toLowerCase()}::v${newVersion}::${docVersion}`;
     }
 
     // Store version snapshot

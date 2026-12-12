@@ -132,16 +132,39 @@ export class ReferenceRetriever {
     const isBiotechQuery = queryStr.includes('bioreactor') || queryStr.includes('oxygen transfer') || queryStr.includes('kla');
     const isCommQuery = queryStr.includes('modulation') || queryStr.includes('qpsk') || queryStr.includes('constellation');
     const isControlQuery = queryStr.includes('bode') || queryStr.includes('phase margin') || queryStr.includes('gain margin');
+    const expectedSubject = String(opts.subject || '').trim().toLowerCase();
+    const expectedSection = String(opts.section || opts.studentSection || '').trim().toUpperCase();
+    const preferredDoc = String(opts.documentId || opts.sourceFile || '').trim().toLowerCase();
 
     const scored = allChunks.map(chk => {
-      const textLower = String(chk.text || '').toLowerCase();
+      const textStr = String(chk.text || '');
+      const textLower = textStr.toLowerCase();
       const sectionLower = String(chk.section || '').toLowerCase();
+      const chkSubject = String(chk.subject || '').trim().toLowerCase();
+      const chkTopic = String(chk.topic || '').trim().toLowerCase();
       let score = 0;
       const matchedFeatures = [];
 
-      // Reject XML package container artifacts if any leaked into storage
-      if (textLower.includes('[content_types]') || textLower.includes('schemas.openxmlformats.org')) {
+      // Reject XML package container artifacts or binary/encoding corruption if any leaked into storage
+      if (
+        textLower.includes('[content_types]') ||
+        textLower.includes('schemas.openxmlformats.org') ||
+        textStr.includes('\x00') ||
+        /\uFFFD{3,}/.test(textStr)
+      ) {
         return { ...chk, score: 0, matchedFeatures: [] };
+      }
+
+      // Enforce document access permissions & subject metadata filter if tagged on chunk
+      if (expectedSubject && chkSubject && chkSubject !== 'general' &&
+          !chkSubject.includes(expectedSubject) && !expectedSubject.includes(chkSubject)) {
+        return { ...chk, score: 0, matchedFeatures: [] };
+      }
+      if (expectedSection && Array.isArray(chk.targetSections) && chk.targetSections.length > 0) {
+        const allowedSecs = chk.targetSections.map(s => String(s).trim().toUpperCase());
+        if (!allowedSecs.includes('ALL') && !allowedSecs.includes('ALL SECTIONS') && !allowedSecs.includes(expectedSection)) {
+          return { ...chk, score: 0, matchedFeatures: [] };
+        }
       }
 
       // Cross-discipline quarantine: prevent unrelated subject passages from leaking into different topics
@@ -156,6 +179,16 @@ export class ReferenceRetriever {
       }
       if (isControlQuery && (textLower.includes('bioreactor') || textLower.includes('oxygen transfer') || textLower.includes('qpsk'))) {
         return { ...chk, score: 0, matchedFeatures: [] };
+      }
+
+      // Metadata alignment boost when document explicitly targets assigned topic/source
+      if (queryTopic && chkTopic && (chkTopic === queryTopic.toLowerCase() || chkTopic.includes(queryTopic.toLowerCase()) || queryTopic.toLowerCase().includes(chkTopic))) {
+        score += 18;
+        matchedFeatures.push('metadata_topic_match');
+      }
+      if (preferredDoc && String(chk.sourceFile || '').toLowerCase().includes(preferredDoc)) {
+        score += 15;
+        matchedFeatures.push('authorized_doc_priority');
       }
 
       // 1. Exact technical phrase match
@@ -230,6 +263,9 @@ export class ReferenceRetriever {
     // Format validated passages with complete source citations
     const formattedPassages = relevant.map((r, idx) => ({
       passageId: r.id || `psg_${idx + 1}`,
+      sourceId: r.sourceId || null,
+      documentVersion: r.documentVersion || r.contentHash?.slice(0, 12) || '1.0',
+      indexVersion: r.indexVersion || '2.0.0',
       sourceFile: r.sourceFile,
       sourceDocument: r.sourceFile,
       fileType: r.fileType || 'TEXT',

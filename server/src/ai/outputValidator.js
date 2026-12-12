@@ -81,6 +81,13 @@ export class OutputValidator {
     if (currentText.includes('Universal Discipline')) {
       checks.reasons.push('Question contains banned placeholder: "Universal Discipline".');
     }
+    if (qLower.includes('[content_types]') || qLower.includes('schemas.openxmlformats.org')) {
+      checks.reasons.push('Question contains corrupted Office XML manifest metadata.');
+    }
+    if (qLower.includes('what operational mechanism and governing constraints define the function of') ||
+        qLower.includes('core theoretical foundations, dynamic principles, and governing invariants')) {
+      checks.reasons.push('Question contains banned abstract template phrasing.');
+    }
 
     // Cross-discipline quarantine checks
     if ((subject.includes('biotechnology') || topic.includes('bioreactor') || topic.includes('oxygen transfer')) &&
@@ -111,6 +118,12 @@ export class OutputValidator {
           }
           if (oLower.includes('eliminates the requirement for boundary conditions') || oLower.includes('eliminating boundary conditions')) {
             checks.reasons.push(`Option ${idx + 1} contains banned generic distractor phrasing.`);
+          }
+          if (oLower.includes('secondary transient artifact') ||
+              oLower.includes('inverts the parameter scaling relationship') ||
+              oLower.includes('verified operational relationship and governing constraints') ||
+              oLower.includes('establishes the formal analytical relationship coupling input parameters')) {
+            checks.reasons.push(`Option ${idx + 1} contains banned generic template phrasing.`);
           }
         });
 

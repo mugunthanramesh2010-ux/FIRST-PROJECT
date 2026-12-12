@@ -67,14 +67,20 @@ export class DocumentProcessor {
     }
 
     const contentHash = this.computeHash(buffer);
+    const currentIndexVersion = '2.2.0';
     const manifestPath = path.join(dir, `${safeName}.manifest.json`);
     const chunksPath = path.join(dir, `${safeName}.chunks.json`);
 
-    // Check if identical content hash is already fully indexed
+    // Check if identical content hash, parser indexVersion, and assignment metadata are already indexed
     if (fs.existsSync(manifestPath) && fs.existsSync(chunksPath)) {
       try {
         const existingManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
-        if (existingManifest.contentHash === contentHash && existingManifest.status === 'indexed') {
+        const sameMeta =
+          (existingManifest.indexVersion === currentIndexVersion) &&
+          (String(existingManifest.subject || '') === String(metadata.subject || '')) &&
+          (String(existingManifest.topic || '') === String(metadata.topic || '')) &&
+          (JSON.stringify(existingManifest.targetSections || null) === JSON.stringify(metadata.targetSections || null));
+        if (existingManifest.contentHash === contentHash && existingManifest.status === 'indexed' && sameMeta) {
           const cachedChunks = JSON.parse(fs.readFileSync(chunksPath, 'utf-8'));
           return {
             success: true,
@@ -176,14 +182,38 @@ export class DocumentProcessor {
       extractionResult.warnings.push('Zero readable technical content extracted from document.');
     }
 
+    const indexVersion = currentIndexVersion;
+    const enrichedChunks = (extractionResult.chunks || []).map((chk, idx) => ({
+      ...chk,
+      sourceId: `${contentHash.slice(0, 12)}_${idx + 1}`,
+      documentVersion: metadata.documentVersion || contentHash.slice(0, 12),
+      contentHash,
+      indexVersion,
+      facultyId: chk.facultyId || facultyId,
+      subjectId: chk.subjectId || subjectId,
+      subject: chk.subject || metadata.subject || '',
+      topic: chk.topic || metadata.topic || '',
+      course: chk.course || metadata.course || '',
+      classYear: chk.classYear || metadata.classYear || '',
+      targetSections: chk.targetSections || metadata.targetSections || null
+    }));
+
     const manifest = {
       filename: safeName,
       filePath,
       fileType: ext.replace('.', '').toUpperCase(),
       contentHash,
+      documentVersion: metadata.documentVersion || contentHash.slice(0, 12),
+      indexVersion,
+      facultyId,
+      subjectId,
+      subject: metadata.subject || '',
+      topic: metadata.topic || '',
+      classYear: metadata.classYear || '',
+      targetSections: metadata.targetSections || null,
       fileSizeBytes: buffer.length,
       status: finalStatus,
-      chunksCount: extractionResult.chunks.length,
+      chunksCount: enrichedChunks.length,
       detectedElements: extractionResult.detectedElements,
       unreadablePages: extractionResult.unreadablePages || [],
       warnings: extractionResult.warnings || [],
@@ -193,7 +223,7 @@ export class DocumentProcessor {
     };
 
     fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf-8');
-    fs.writeFileSync(chunksPath, JSON.stringify(extractionResult.chunks, null, 2), 'utf-8');
+    fs.writeFileSync(chunksPath, JSON.stringify(enrichedChunks, null, 2), 'utf-8');
 
     return {
       success: finalStatus !== 'failed',
@@ -202,8 +232,8 @@ export class DocumentProcessor {
       contentHash,
       status: finalStatus,
       fileType: manifest.fileType,
-      chunksCount: extractionResult.chunks.length,
-      chunks: extractionResult.chunks,
+      chunksCount: enrichedChunks.length,
+      chunks: enrichedChunks,
       manifest
     };
   }
@@ -324,6 +354,31 @@ export class DocumentProcessor {
     };
   }
 
+  decodeXmlEntities(str) {
+    if (!str || typeof str !== 'string') return '';
+    return str
+      .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+      .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)))
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&apos;/g, "'")
+      .replace(/&amp;/g, '&');
+  }
+
+  /**
+   * Detect corrupted, null-byte, or raw binary payloads erroneously decoded as text
+   */
+  hasBinaryOrEncodingCorruption(str) {
+    if (!str || typeof str !== 'string') return false;
+    if (str.includes('\x00') || str.startsWith('PK\x03\x04') || str.startsWith('%PDF-')) return true;
+    const replacementCount = (str.match(/\uFFFD/g) || []).length;
+    if (replacementCount > Math.max(4, str.length * 0.05)) return true;
+    const controlMatches = str.match(/[\x01-\x08\x0B\x0C\x0E-\x1F]/g) || [];
+    if (controlMatches.length > Math.max(6, str.length * 0.05)) return true;
+    return false;
+  }
+
   /**
    * 2. DOCX Parser (Extracts word/document.xml, headings, paragraphs, tables, equations)
    */
@@ -341,16 +396,16 @@ export class DocumentProcessor {
     let pageEstimate = 1;
     let wordCountOnPage = 0;
 
-    // Split paragraphs and tables
-    const elementRegex = /<w:(p|tbl)[\s\S]*?<\/w:\1>/g;
+    // Split paragraphs and tables (require exact tag name boundaries so <w:t> never matches <w:tc> and <w:p> never matches <w:pPr>)
+    const elementRegex = /<w:(p|tbl)(?:\s[^>]*)?>[\s\S]*?<\/w:\1>/g;
     let match;
 
     while ((match = elementRegex.exec(xml)) !== null) {
       const elem = match[0];
-      if (elem.startsWith('<w:p')) {
+      if (/^<w:p(?:\s|>)/.test(elem)) {
         const isHeading = /<w:pStyle\s+w:val=['"](Heading\d+|Title)['"]/i.test(elem);
-        const textMatches = elem.match(/<w:t[^>]*>(.*?)<\/w:t>/g) || [];
-        const paraText = textMatches.map(t => t.replace(/<\/?w:t[^>]*>/g, '')).join('').trim();
+        const textMatches = elem.match(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g) || [];
+        const paraText = this.decodeXmlEntities(textMatches.map(t => t.replace(/^<w:t(?:\s[^>]*)?>|<\/w:t>$/g, '')).join('')).trim();
 
         if (isHeading && paraText) {
           currentHeading = paraText;
@@ -380,15 +435,15 @@ export class DocumentProcessor {
           if (isEq) detectedElements.equations++;
           if (isCaption) detectedElements.figures++;
         }
-      } else if (elem.startsWith('<w:tbl')) {
+      } else if (/^<w:tbl(?:\s|>)/.test(elem)) {
         detectedElements.tables++;
-        const rows = elem.match(/<w:tr[\s\S]*?<\/w:tr>/g) || [];
+        const rows = elem.match(/<w:tr(?:\s[^>]*)?>[\s\S]*?<\/w:tr>/g) || [];
         const tableData = [];
         rows.forEach(r => {
-          const cells = r.match(/<w:tc[\s\S]*?<\/w:tc>/g) || [];
+          const cells = r.match(/<w:tc(?:\s[^>]*)?>[\s\S]*?<\/w:tc>/g) || [];
           const rowText = cells.map(c => {
-            const tm = c.match(/<w:t[^>]*>(.*?)<\/w:t>/g) || [];
-            return tm.map(t => t.replace(/<\/?w:t[^>]*>/g, '')).join('').trim();
+            const tm = c.match(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g) || [];
+            return this.decodeXmlEntities(tm.map(t => t.replace(/^<w:t(?:\s[^>]*)?>|<\/w:t>$/g, '')).join('')).trim();
           });
           tableData.push(rowText);
         });
@@ -437,8 +492,8 @@ export class DocumentProcessor {
     slideEntries.forEach((entry, idx) => {
       const slideNum = idx + 1;
       const xml = entry.data.toString('utf-8');
-      const textMatches = xml.match(/<a:t>(.*?)<\/a:t>/g) || [];
-      const slideText = textMatches.map(t => t.replace(/<\/?a:t>/g, '')).join(' ').trim();
+      const textMatches = xml.match(/<a:t(?:\s[^>]*)?>([\s\S]*?)<\/a:t>/g) || [];
+      const slideText = this.decodeXmlEntities(textMatches.map(t => t.replace(/^<a:t(?:\s[^>]*)?>|<\/a:t>$/g, '')).join(' ')).trim();
 
       if (slideText) {
         detectedElements.text++;
@@ -477,8 +532,8 @@ export class DocumentProcessor {
 
     if (stringsEntry) {
       const sXml = stringsEntry.data.toString('utf-8');
-      const sMatches = sXml.match(/<t[^>]*>(.*?)<\/t>/g) || [];
-      sMatches.forEach(m => sharedStrings.push(m.replace(/<\/?t[^>]*>/g, '').trim()));
+      const sMatches = sXml.match(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g) || [];
+      sMatches.forEach(m => sharedStrings.push(this.decodeXmlEntities(m.replace(/^<t(?:\s[^>]*)?>|<\/t>$/g, '')).trim()));
     }
 
     const sheetEntries = entries.filter(e => /^xl\/worksheets\/sheet\d+\.xml$/.test(e.name));
@@ -712,12 +767,23 @@ export class DocumentProcessor {
    * 8. Text & Markdown Parser
    */
   extractText(textContent, sourceName, metadata = {}) {
+    if (this.hasBinaryOrEncodingCorruption(textContent)) {
+      return {
+        chunks: [],
+        status: 'failed',
+        error: 'CORRUPTED_OR_BINARY_TEXT: Payload contains binary container bytes, null bytes, or severe encoding corruption.',
+        warnings: ['Corrupted or binary file content rejected during text extraction.'],
+        unreadablePages: [],
+        detectedElements: { text: 0, tables: 0, equations: 0, figures: 0 }
+      };
+    }
+
     const chunks = this.chunkText(textContent, sourceName, metadata);
     const detectedElements = { text: chunks.length, tables: 0, equations: 0, figures: 0 };
     return {
       chunks,
-      status: 'indexed',
-      warnings: [],
+      status: chunks.length > 0 ? 'indexed' : 'failed',
+      warnings: chunks.length === 0 ? ['Zero readable academic content extracted after filtering package metadata.'] : [],
       unreadablePages: [],
       detectedElements
     };
@@ -728,6 +794,7 @@ export class DocumentProcessor {
    */
   chunkText(text, sourceName, metadata = {}) {
     if (!text || typeof text !== 'string') return [];
+    if (this.hasBinaryOrEncodingCorruption(text)) return [];
     
     // Split by paragraphs or double newlines first
     const isContainerXmlOrMetadata = (str) => {
@@ -830,9 +897,89 @@ export class DocumentProcessor {
   }
 
   /**
-   * Safe PKZip Entry Parser with Path-Traversal and Zip-Bomb Defenses
+   * Safe PKZip Entry Parser with Central Directory support, Path-Traversal and Zip-Bomb Defenses
    */
   parseZipEntries(buffer) {
+    if (!Buffer.isBuffer(buffer) || buffer.length < 22) {
+      throw new Error('CORRUPTED_ARCHIVE: Buffer too small to be a valid ZIP/Office archive.');
+    }
+
+    // Try locating End of Central Directory (0x06054b50) for robust handling of streaming Office ZIPs
+    let eocdOffset = -1;
+    const minSearch = Math.max(0, buffer.length - 65557);
+    for (let i = buffer.length - 22; i >= minSearch; i--) {
+      if (buffer.readUInt32LE(i) === 0x06054b50) {
+        eocdOffset = i;
+        break;
+      }
+    }
+
+    if (eocdOffset !== -1) {
+      const cdEntryCount = buffer.readUInt16LE(eocdOffset + 10);
+      const cdOffset = buffer.readUInt32LE(eocdOffset + 16);
+      if (cdOffset < buffer.length && cdOffset + 46 <= buffer.length && buffer.readUInt32LE(cdOffset) === 0x02014b50) {
+        if (cdEntryCount > 1000) {
+          throw new Error('SECURITY_ERROR: Archive entry count exceeds safety limit (1,000 files).');
+        }
+        const entries = [];
+        let ptr = cdOffset;
+        let totalUncompressed = 0;
+
+        for (let idx = 0; idx < cdEntryCount && ptr + 46 <= eocdOffset; idx++) {
+          if (buffer.readUInt32LE(ptr) !== 0x02014b50) break;
+          const compMethod = buffer.readUInt16LE(ptr + 10);
+          const compSize = buffer.readUInt32LE(ptr + 20);
+          const uncompSize = buffer.readUInt32LE(ptr + 24);
+          const nameLen = buffer.readUInt16LE(ptr + 28);
+          const extraLen = buffer.readUInt16LE(ptr + 30);
+          const commentLen = buffer.readUInt16LE(ptr + 32);
+          const localHeaderOffset = buffer.readUInt32LE(ptr + 42);
+
+          const name = buffer.slice(ptr + 46, ptr + 46 + nameLen).toString('utf-8');
+          ptr += 46 + nameLen + extraLen + commentLen;
+
+          if (name.includes('..') || name.startsWith('/') || name.startsWith('\\') || name.includes(':')) {
+            throw new Error(`SECURITY_ERROR: Path traversal detected in archive entry: "${name}".`);
+          }
+
+          totalUncompressed += uncompSize;
+          if (totalUncompressed > 100 * 1024 * 1024) {
+            throw new Error('SECURITY_ERROR: Decompression bomb detected (exceeds 100MB cumulative limit).');
+          }
+          if (compSize > 0 && (uncompSize / compSize) > 100 && uncompSize > 1024 * 1024) {
+            throw new Error('SECURITY_ERROR: Decompression bomb detected (suspicious compression ratio > 100:1).');
+          }
+
+          if (localHeaderOffset + 30 > buffer.length || buffer.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
+            continue;
+          }
+          const lNameLen = buffer.readUInt16LE(localHeaderOffset + 26);
+          const lExtraLen = buffer.readUInt16LE(localHeaderOffset + 28);
+          const dataOffset = localHeaderOffset + 30 + lNameLen + lExtraLen;
+          if (dataOffset + compSize > buffer.length) continue;
+
+          const rawData = buffer.slice(dataOffset, dataOffset + compSize);
+          let decompressed = null;
+          if (compMethod === 0) {
+            decompressed = rawData;
+          } else if (compMethod === 8) {
+            decompressed = zlib.inflateRawSync(rawData);
+          } else {
+            throw new Error(`UNSUPPORTED_COMPRESSION: Archive method ${compMethod} is not supported.`);
+          }
+
+          entries.push({
+            name,
+            compressedSize: compSize,
+            uncompressedSize: uncompSize,
+            data: decompressed
+          });
+        }
+        return entries;
+      }
+    }
+
+    // Fallback: sequential local file header scan (for synthetic archives without EOCD)
     const entries = [];
     let offset = 0;
     let totalUncompressed = 0;

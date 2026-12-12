@@ -3954,6 +3954,245 @@ export function createQuestionGenerationContract(inputContext = {}) {
 }
 
 /**
+ * Helper: Build a non-generic, document- or domain-grounded question item for custom/arbitrary topics.
+ */
+function synthesizeCustomGroundedPackage({ subjectName, topic, concept, plannedFormat, context }) {
+  const cleanC = String(concept || topic).replace(/\([^)]*\)/g, '').trim();
+  const cleanT = String(topic || subjectName).trim();
+  const cleanS = String(subjectName || cleanT).trim();
+  const isSameFocus = normalizeString(cleanC) === normalizeString(cleanT) || !cleanC;
+  const focusTerm = isSameFocus ? cleanT : cleanC;
+  const idx = Math.max(0, Number(context.index || context.questionNumber || 1) - 1);
+
+  const sourceText = context.sourceBlueprint?.sourcePassages?.[0]?.text ||
+                     context.referencePassages?.[idx % Math.max(1, context.referencePassages?.length || 1)]?.text ||
+                     context.referenceEvidence?.[idx % Math.max(1, context.referenceEvidence?.length || 1)]?.text ||
+                     context.documentContext || '';
+
+  // Clean bracketed citations like [doc.pdf, p.1] while checking readable sentences
+  const rawEvidence = sourceText || context.customKnowledge?.corePrinciple || '';
+  const cleanSource = rawEvidence.replace(/\[[^\]]+\]/g, ' ').replace(/\s+/g, ' ').trim();
+  const sentences = cleanSource
+    .split(/(?<=[.!?])\s+/)
+    .map(s => s.trim())
+    .filter(s => s.length > 25 && !/\[content_types\]|schemas\.openxmlformats|^\s*<\?xml/i.test(s));
+
+  const hasSourceEvidence = Boolean(sentences.length > 0);
+  if (hasSourceEvidence) {
+    const conceptTokens = cleanC.toLowerCase().split(/\s+/).filter(w => w.length > 3);
+    const matchingSentences = sentences.filter(s => conceptTokens.some(t => s.toLowerCase().includes(t)));
+    const targetSentence = (matchingSentences.length > 0
+      ? matchingSentences[idx % matchingSentences.length]
+      : sentences[idx % sentences.length]
+    ).replace(/\s+/g, ' ').trim();
+
+    const shortClaim = targetSentence.length > 170 ? targetSentence.slice(0, 167).trim() + '...' : targetSentence;
+    const altSentence = sentences.find(s => s !== targetSentence);
+
+    // Extract key technical phrase around verbs (prevents / governs / requires / determines / produces / increases / reduces / uses)
+    const clauseMatch = targetSentence.match(/\b(prevents?|governs?|requires?|determines?|produces?|increases?|reduces?|maintains?|transfers?|enables?|causes?|occurs?\s+when)\s+([^.,;]+)/i);
+    const keyClause = clauseMatch ? `${clauseMatch[1]} ${clauseMatch[2]}`.trim() : shortClaim;
+    const shortClause = keyClause.length > 110 ? keyClause.slice(0, 107).trim() + '...' : keyClause;
+
+    // Extract significant technical noun tokens from the evidence for plausible contrast distractors
+    const techWords = Array.from(new Set(
+      (targetSentence.match(/\b[a-zA-Z][a-zA-Z0-9\-/]{3,}\b/g) || [])
+        .filter(w => !/^(that|this|with|from|when|where|which|while|into|prior|minimum|maximum|duration|because|through|under|during|between|about|their|these|those|system|must|remain)$/i.test(w))
+    ));
+    const anchor1 = techWords[0] || focusTerm;
+    const anchor2 = techWords[1] || techWords[0] || cleanT;
+
+    const questionText = isSameFocus
+      ? `Based on the course reference for ${cleanT}, why does ${anchor1} play a critical role: "${shortClaim}"?`
+      : `Regarding ${cleanC} in ${cleanT}, what condition or mechanism is established by the technical reference: "${shortClaim}"?`;
+
+    const correctOpt = `It ${shortClause.replace(/^(is|are|was|were)\s+/i, 'operates such that ')}`;
+    const distractor1 = `It removes the constraint on ${anchor1} so that ${anchor2} varies arbitrarily with zero stability impact`;
+    const distractor2 = altSentence
+      ? `It directly contradicts the boundary requirement by enforcing continuous steady saturation independent of ${anchor1}`
+      : `It operates independently of ${anchor1} because ${anchor2} eliminates transient coupling across the system`;
+    const distractor3 = `It replaces the dependence on ${anchor1} with an uncontrolled reverse threshold in ${cleanT}`;
+
+    const options = [correctOpt, distractor1, distractor2, distractor3].map(o => o.charAt(0).toUpperCase() + o.slice(1));
+    return {
+      questionText,
+      format: 'Theory',
+      isSourceBacked: true,
+      synthesizedItem: {
+        id: `q_src_${Date.now()}_${idx}`,
+        questionText,
+        format: 'Theory',
+        bloomLevel: idx % 2 === 0 ? 'Understanding' : 'Analysis',
+        options,
+        correctIndex: 0,
+        modelAnswer: targetSentence,
+        explanation: `Option A is correct because the authorized reference establishes that ${targetSentence}`,
+        hints: [
+          `Focus on the key constraint involving ${anchor1} mentioned in the ${cleanT} reference.`,
+          `Identify how ${anchor1} interacts with ${anchor2} in the stated process.`,
+          `Consider what fails or becomes unstable if this requirement on ${anchor1} is violated.`,
+          `Select the choice that preserves the exact technical relationship stated for ${focusTerm}.`
+        ],
+        expectedKeywords: [focusTerm.toLowerCase(), anchor1.toLowerCase(), anchor2.toLowerCase(), cleanT.toLowerCase()]
+      }
+    };
+  }
+
+  // Domain-semantic synthesis when no uploaded document is present (NO repetitive boilerplate)
+  const combined = `${cleanS} ${cleanT} ${cleanC}`.toLowerCase();
+  const isHydro = /hydrolog|stormwater|detention|watershed|runoff|hydraulic|drainage|aquifer|basin|culvert/i.test(combined);
+  const isPolymer = /polymer|rheolog|extrusion|die swell|viscoelastic|thermoplastic|monomer|glass transition/i.test(combined);
+  const isRobotics = /robot|slam|kinematic|localization|lidar|odometry|trajectory|actuator|autonomous/i.test(combined);
+  const isQuantumOrSupercond = /superconduct|quantum|meissner|cooper pair|flux quantiz|josephson|qubit|entangl/i.test(combined);
+  const isNeuroOrBio = /neuro|synap|biophys|enzyme|protein|genetic|membrane|cell/i.test(combined);
+
+  let qText = '';
+  let opts = [];
+  let modelAnswer = '';
+  let explanation = '';
+  let hints = [];
+  let expectedKeywords = [cleanT.toLowerCase()];
+  if (!isSameFocus) expectedKeywords.push(cleanC.toLowerCase());
+
+  if (isHydro) {
+    const scenarios = [
+      {
+        q: `In urban hydrology, how does a stormwater detention basin attenuate peak downstream discharge during an intense storm hydrograph?`,
+        o: [
+          `By temporarily storing excess storm runoff volume and releasing it through an engineered outlet structure at a controlled outflow rate`,
+          `By permanently infiltrating 100% of surface runoff into deep bedrock aquifers with zero surface discharge`,
+          `By accelerating overland sheet flow velocity using smooth concrete channels to flush peak runoff downstream faster`,
+          `By evaporating the entire storm volume instantaneously during peak rainfall intensity`
+        ],
+        ans: `A stormwater detention basin provides temporary storage volume that reduces peak outflow rate below peak inflow rate and delays the peak timing via a controlled outlet (orifice/weir/riser).`,
+        h: [
+          `Compare inflow hydrograph peak vs. outflow hydrograph peak using conservation of mass (I - O = dS/dt).`,
+          `Recall that detention (dry) basins hold runoff temporarily and drain through a hydraulic outlet control.`,
+          `Higher temporary storage S absorbs the peak surge so outflow O rises gradually.`,
+          `Peak discharge attenuation occurs through controlled throttling via orifices or weirs.`
+        ],
+        kw: ['storage', 'outflow', 'hydrograph', 'attenuation', 'outlet', 'orifice']
+      },
+      {
+        q: `Which hydrological routing equation governs stage-storage-discharge behavior in a stormwater detention basin?`,
+        o: [
+          `The continuity conservation equation I(t) - O(t) = dS/dt coupled with the outlet head-discharge rating curve`,
+          `Darcy's steady saturated groundwater law without storage volume dependence`,
+          `Manning's uniform open-channel equation assuming constant peak runoff velocity`,
+          `Fourier's conductive diffusion equation with linear boundary temperature`
+        ],
+        ans: `Level-pool reservoir routing solves the continuity balance I(t) - O(t) = dS/dt together with the basin stage-storage curve and outlet stage-discharge curve.`,
+        h: [
+          `Consider conservation of water mass entering (inflow I) and leaving (outflow O) the basin.`,
+          `Account for the rate of change of stored water volume dS/dt inside the basin.`,
+          `Combine mass balance with hydraulic equations relating water depth (stage) to orifice/weir outflow.`,
+          `The governing ODE is I(t) - O(t) = dS/dt.`
+        ],
+        kw: ['continuity', 'inflow', 'outflow', 'storage', 'routing', 'stage-discharge']
+      }
+    ];
+    const pick = scenarios[idx % scenarios.length];
+    qText = pick.q; opts = pick.o; modelAnswer = pick.ans; explanation = `Option A is correct: ${pick.ans}`; hints = pick.h; expectedKeywords.push(...pick.kw);
+  } else if (isPolymer) {
+    qText = `In ${cleanT}, what rheological mechanism explains ${focusTerm} when polymer melt exits a constricted capillary or extrusion die?`;
+    opts = [
+      `Elastic recovery of flow-oriented macromolecular chains upon stress relaxation outside the die wall, increasing extrudate cross-sectional area`,
+      `Instantaneous thermal crystallization occurring before the melt exits the die lip`,
+      `Complete Newtonian viscous dissipation that reduces the extrudate diameter strictly below die diameter`,
+      `Chemical cross-linking decomposition triggered by zero wall shear stress`
+    ];
+    modelAnswer = `${focusTerm} arises because entangled polymer chains stretched by normal and shear stresses inside the die store elastic energy and recoil radially upon exit where wall constraint vanishes.`;
+    explanation = `Option A is correct: Viscoelastic polymer melts store normal stress differences (N1) during confined shear/extensional flow; once unconfined at the die exit, elastic chain recovery causes lateral expansion (${focusTerm}).`;
+    hints = [
+      `Consider why viscoelastic polymer melts retain elastic "memory" of prior shear and extensional deformation.`,
+      `Examine how coiled polymer macromolecules stretch and orient along streamlines inside the die land.`,
+      `When the melt leaves the die wall boundary, the constraining radial stress disappears.`,
+      `Entropy-driven recoil of oriented chains produces radial swelling of the extrudate.`
+    ];
+    expectedKeywords.push('viscoelastic', 'elastic recovery', 'shear', 'normal stress', 'chains');
+  } else if (isRobotics) {
+    qText = `In ${cleanT}, what primary estimation problem must ${focusTerm} solve when an autonomous robot navigates an unmapped environment using noisy odometry and sensor scans?`;
+    opts = [
+      `Jointly estimating the robot's sequential pose trajectory and consistent spatial landmark map while correcting cumulative drift via loop closure`,
+      `Replacing all onboard inertial and LiDAR sensors with open-loop dead reckoning for infinite duration`,
+      `Hardcoding fixed GPS coordinates offline prior to robot deployment`,
+      `Eliminating probabilistic uncertainty by ignoring sensor measurement covariance matrices`
+    ];
+    modelAnswer = `${focusTerm} must jointly build a consistent map of unknown features while localizing the robot within that map, bounding cumulative odometry drift through loop closure and probabilistic filtering/graph optimization.`;
+    explanation = `Option A is correct: Simultaneous localization and mapping couples pose estimation and landmark estimation because odometry error accumulates unless corrected by re-observing known landmarks (loop closure).`;
+    hints = [
+      `Note the circular dependency: an accurate map requires accurate robot poses, and localization requires a map.`,
+      `Consider what happens to pure wheel odometry or IMU integration over long paths without external correction.`,
+      `Identify how re-visiting previously mapped landmarks corrects accumulated pose drift.`,
+      `Loop closure constraints enable joint probabilistic optimization of trajectory and map.`
+    ];
+    expectedKeywords.push('pose', 'map', 'odometry', 'drift', 'loop closure', 'uncertainty');
+  } else if (isQuantumOrSupercond) {
+    qText = `In ${cleanT}, what physical phenomenon characterizes ${focusTerm} when a material is cooled below its critical transition temperature T_c in a weak external magnetic field?`;
+    opts = [
+      `Active expulsion of magnetic flux lines from the bulk interior (Meissner effect) accompanied by zero DC electrical resistance and quantized fluxoids in units of Phi_0 = h / (2e)`,
+      `Linear increase in Ohmic resistivity proportional to cooling below T_c due to lattice freezing`,
+      `Spontaneous conversion of ferromagnetic domains into permanent insulating barriers`,
+      `Complete disappearance of Planck's constant dependence in macroscopic superconducting loops`
+    ];
+    modelAnswer = `Below T_c, Cooper pairing yields macroscopic phase coherence: DC resistance vanishes, magnetic flux is expelled from the interior (Meissner effect), and trapped magnetic flux through a ring is quantized in multiples of Phi_0 = h / (2e).`;
+    explanation = `Option A is correct: Superconductivity exhibits both zero resistance and the Meissner effect, while single-valued macroscopic Cooper-pair wavefunction phase forces magnetic flux quantization in units of h/(2e).`;
+    hints = [
+      `Recall the distinction between a hypothetical "perfect conductor" and a true superconductor (Meissner-Ochsenfeld effect).`,
+      `Consider how electron Cooper pairs (charge 2e) form a coherent macroscopic quantum state below T_c.`,
+      `Evaluate the consequence of single-valued phase winding around a closed superconducting loop.`,
+      `Flux quantization occurs in integer multiples of the flux quantum Phi_0 = h / (2e).`
+    ];
+    expectedKeywords.push('meissner', 'critical temperature', 'cooper pairs', 'flux quantum', 'zero resistance');
+  } else {
+    // General non-circular analytical synthesis tailored to plannedFormat & non-overlapping focus
+    const formatStems = {
+      scenario: `During transient operation in ${cleanT}, how must key state variables associated with ${focusTerm} adjust when an external perturbation shifts the operating setpoint?`,
+      diagram: `When analyzing a functional schematic of ${focusTerm}${isSameFocus ? '' : ` within ${cleanT}`}, which structural pathway governs how input excitation maps to controlled output response?`,
+      derivation: `In developing quantitative equations for ${focusTerm}${isSameFocus ? '' : ` in ${cleanT}`}, which mathematical constraint ensures physical dimensional consistency and valid boundary solutions?`,
+      comparison: `When evaluating engineering alternatives in ${cleanT}, what fundamental trade-off distinguishes ${focusTerm} from simpler open-loop methods?`,
+      theory: isSameFocus
+        ? `Which fundamental governing principle and limiting boundary condition determine the physical behavior of ${cleanT}?`
+        : `Within ${cleanT}, how does ${cleanC} govern system performance and prevent unstable operating regimes?`
+    };
+    qText = formatStems[plannedFormat] || formatStems.theory;
+    opts = [
+      `It enforces coupled conservation and constitutive constraints linking driving inputs to bounded state response in ${focusTerm}`,
+      `It permits unbounded monotonic output growth regardless of finite input energy or dissipative resistance`,
+      `It decouples dependent state variables completely from physical boundary conditions and conservation laws`,
+      `It eliminates all time-dependent or rate-limiting dynamics by assuming instantaneous infinite bandwidth`
+    ];
+    modelAnswer = `Valid analysis of ${focusTerm} requires satisfying conservation laws, constitutive material/system relations, and boundary constraints that bound transient and steady-state behavior.`;
+    explanation = `Option A is correct: Realistic models of ${focusTerm} obey coupled conservation and constitutive relations subject to boundary limits. Options B, C, and D violate physical conservation or realistic rate constraints.`;
+    hints = [
+      `Identify the conserved quantities (such as mass, energy, momentum, or charge) relevant to ${focusTerm}.`,
+      `Distinguish independent driving variables from dependent state outputs.`,
+      `Evaluate whether any candidate choice violates finite rate limits or conservation laws.`,
+      `Focus on how boundary conditions constrain the operating response of ${focusTerm}.`
+    ];
+  }
+
+  return {
+    questionText: qText,
+    format: plannedFormat ? plannedFormat.charAt(0).toUpperCase() + plannedFormat.slice(1) : 'Theory',
+    diagramSvg: plannedFormat === 'diagram' ? GenerateDiagramSvg(cleanS, cleanT, cleanC) : null,
+    isSourceBacked: false,
+    synthesizedItem: {
+      id: `q_dyn_${Date.now()}_${idx}`,
+      questionText: qText,
+      format: plannedFormat ? plannedFormat.charAt(0).toUpperCase() + plannedFormat.slice(1) : 'Theory',
+      bloomLevel: idx % 3 === 0 ? 'Understanding' : idx % 3 === 1 ? 'Application' : 'Analysis',
+      options: opts,
+      correctIndex: 0,
+      modelAnswer,
+      explanation,
+      hints,
+      expectedKeywords
+    }
+  };
+}
+
+/**
  * 7. TASK A: GenerateQuestion(context)
  * Generates an academically appropriate question text strictly grounded in context.
  */
@@ -4130,57 +4369,22 @@ export function GenerateQuestion(context) {
     }
   }
 
-  // 2. Concrete Concept-Grounded Synthesis for custom / staff-defined topics
-  const cleanC = concept.replace(/\([^)]*\)/g, '').trim();
-  const cleanT = topic.trim();
-
-  let questionText = '';
-  let format = 'Theory';
-  let numericalDetails = null;
-  let diagramSvg = null;
-
-  const sourceText = context.sourceBlueprint?.sourcePassages?.[0]?.text ||
-                     context.referencePassages?.[0]?.text ||
-                     context.referenceEvidence?.[0]?.text ||
-                     context.documentContext || '';
-
-  if (sourceText) {
-    const cleanSource = sourceText.replace(/\[[^\]]+\]/g, '').trim();
-    const sentences = cleanSource.split(/[.!?]+/).map(s => s.trim()).filter(s => s.length > 25);
-    const matchingSentence = sentences.find(s => s.toLowerCase().includes(cleanC.toLowerCase())) || sentences[0];
-    if (matchingSentence) {
-      format = 'Theory';
-      questionText = `According to the authorized reference for ${cleanT}, how is the governing role of ${cleanC} established: "${matchingSentence.slice(0, 100)}..."?`;
-    } else {
-      questionText = `Based on the uploaded technical documentation for ${cleanT}, how does ${cleanC} determine system behavior and operating limits?`;
-    }
-  } else if (context.customKnowledge?.corePrinciple) {
-    format = 'Theory';
-    questionText = `In ${cleanT}, how is the governing mechanism of ${cleanC} characterized according to the technical specification: "${context.customKnowledge.corePrinciple.slice(0, 100)}..."?`;
-  } else if (plannedFormat === 'scenario') {
-    format = 'Scenario';
-    questionText = `When operating ${cleanC} in ${cleanT}, what state variable or physical parameter dictates the dynamic response during an operating perturbation?`;
-  } else if (plannedFormat === 'diagram') {
-    format = 'Diagram';
-    questionText = `Examine the schematic architecture for ${cleanC} in ${cleanT} and identify the primary functional component governing signal or energy transfer.`;
-    diagramSvg = GenerateDiagramSvg(subjectName, topic, concept);
-  } else if (plannedFormat === 'derivation') {
-    format = 'Derivation';
-    questionText = `In the quantitative modeling of ${cleanT}, which analytical formulation accurately describes the behavior of ${cleanC}?`;
-  } else if (plannedFormat === 'comparison') {
-    format = 'Comparison';
-    questionText = `When evaluating methodologies in ${cleanT}, what technical trade-off distinguishes ${cleanC} from alternative design choices?`;
-  } else {
-    format = 'Theory';
-    questionText = `In the study of ${cleanT}, which scientific or engineering principle defines the functional role of ${cleanC}?`;
-  }
+  // 2. Concrete Concept-Grounded & Domain-Adaptive Synthesis for custom / staff-defined topics
+  const customBuilt = synthesizeCustomGroundedPackage({
+    subjectName,
+    topic,
+    concept,
+    plannedFormat: context.format ? context.format.toLowerCase() : plannedFormat,
+    context
+  });
 
   return {
-    questionText,
-    verifiedReference: null,
-    format,
-    numericalDetails,
-    diagramSvg
+    questionText: customBuilt.questionText,
+    verifiedReference: customBuilt.isSourceBacked ? customBuilt.synthesizedItem : null,
+    synthesizedItem: customBuilt.synthesizedItem,
+    format: customBuilt.format || 'Theory',
+    numericalDetails: null,
+    diagramSvg: customBuilt.diagramSvg || null
   };
 }
 
@@ -4190,9 +4394,10 @@ export function GenerateQuestion(context) {
  */
 export function GenerateOptions(question, context) {
   const resolved = resolveAcademicContext(context);
+  const itemRef = question.verifiedReference || question.synthesizedItem;
 
-  if (question.verifiedReference?.options) {
-    return [...question.verifiedReference.options];
+  if (itemRef?.options) {
+    return [...itemRef.options];
   }
 
   const cleanC = resolved.concept.replace(/\([^)]*\)/g, '').trim();
@@ -4220,8 +4425,9 @@ export function GenerateOptions(question, context) {
  * Assigns verified correct index and reference.
  */
 export function GenerateAnswerKey(question, options, context) {
-  if (typeof question.verifiedReference?.correctIndex === 'number') {
-    const origCorrectText = question.verifiedReference.options[question.verifiedReference.correctIndex];
+  const itemRef = question.verifiedReference || question.synthesizedItem;
+  if (typeof itemRef?.correctIndex === 'number') {
+    const origCorrectText = itemRef.options[itemRef.correctIndex];
     const newIdx = options.indexOf(origCorrectText);
     return {
       correctIndex: newIdx !== -1 ? newIdx : 0,
@@ -4239,8 +4445,9 @@ export function GenerateAnswerKey(question, options, context) {
  * Generates scientifically valid explanation supporting the correct answer.
  */
 export function GenerateExplanation(question, answer, context) {
-  if (question.verifiedReference?.explanation) {
-    return question.verifiedReference.explanation;
+  const itemRef = question.verifiedReference || question.synthesizedItem;
+  if (itemRef?.explanation) {
+    return itemRef.explanation;
   }
 
   const resolved = resolveAcademicContext(context);
@@ -4252,8 +4459,9 @@ export function GenerateExplanation(question, answer, context) {
  * Generates progressive 4-tier hints specifically for the question.
  */
 export function GenerateHint(question, answer, context, hintLevel = 1, previousHints = []) {
-  if (question.verifiedReference?.hints) {
-    const hints = question.verifiedReference.hints;
+  const itemRef = question.verifiedReference || question.synthesizedItem;
+  if (itemRef?.hints) {
+    const hints = itemRef.hints;
     const idx = Math.min(Math.max(0, hintLevel - 1), hints.length - 1);
     return hints[idx];
   }
@@ -4403,6 +4611,8 @@ export function ValidateQuestion(questionPackage = {}, context = {}) {
     'verified operational relationship and governing constraints',
     'secondary transient artifact',
     'inverts the parameter scaling relationship',
+    'establishes the formal analytical relationship coupling input parameters',
+    'defines the functional role of',
     'What operational mechanism defines',
     'What governing constraints determine',
     'What foundational principles explain',
@@ -4459,6 +4669,10 @@ export function ValidateQuestion(questionPackage = {}, context = {}) {
     const bannedOptionPhrases = [
       'secondary transient artifact',
       'inverts the parameter scaling relationship',
+      'establishes the formal analytical relationship coupling input parameters',
+      'predicts that increasing the input parameter produces an inverted reciprocal response',
+      'treats the system as a static open-loop process, ignoring dynamic state transitions',
+      'assumes ideal lossless operation without accounting for dissipative losses',
       'operates completely detached from the physical dynamics',
       'forces instantaneous saturation with zero damping',
       'The sensor measurements remain completely static and invariant',
@@ -4674,7 +4888,7 @@ export function ValidateQuestion(questionPackage = {}, context = {}) {
   // ----------------------------------------------------
   // GATE D: TECHNICAL CORRECTNESS & NUMERICAL CALCULATION
   // ----------------------------------------------------
-  if (questionPackage.type === 'mcq' || Array.isArray(questionPackage.options)) {
+  if (questionPackage.type === 'mcq' || (Array.isArray(questionPackage.options) && questionPackage.options.length > 0)) {
     if (typeof questionPackage.correctIndex !== 'number' || questionPackage.correctIndex < 0 || questionPackage.correctIndex > 3) {
       failGate('gateD', 'Gate D (Answer-Key Correctness)', `Invalid correctIndex: ${questionPackage.correctIndex}. Must be an integer 0, 1, 2, or 3.`);
     } else if (Array.isArray(questionPackage.options)) {
@@ -5004,8 +5218,9 @@ export function GenerateAcademicQuestionPackage(context = {}) {
       const rawOptions = GenerateOptions(qData, resolved);
       if (rawOptions && Array.isArray(rawOptions) && rawOptions.length === 4) {
         // Shuffle options using Fisher-Yates while preserving correctIndex and distractor rationales
-        const origCorrect = qData.verifiedReference?.correctIndex ?? 0;
-        const refRationales = qData.verifiedReference?.distractorRationales || [];
+        const itemRef = qData.verifiedReference || qData.synthesizedItem;
+        const origCorrect = itemRef?.correctIndex ?? 0;
+        const refRationales = itemRef?.distractorRationales || [];
         const indexed = rawOptions.map((opt, i) => {
           const foundRef = refRationales.find(r => r.index === i) || refRationales[i];
           return {
@@ -5039,10 +5254,12 @@ export function GenerateAcademicQuestionPackage(context = {}) {
       }
     }
 
+    const itemMetaRef = qData.verifiedReference || qData.synthesizedItem;
+
     // Step 3: Generate Answer Key & Model Answer
     const modelAnswer = isMcq
       ? (options ? options[correctIndex] : null)
-      : (qData.verifiedReference?.modelAnswer || `Comprehensive technical analysis of ${resolved.concept} in ${resolved.topic}.`);
+      : (itemMetaRef?.modelAnswer || `Comprehensive technical analysis of ${resolved.concept} in ${resolved.topic}.`);
 
     // Step 4: Generate Explanation
     let explanation = GenerateExplanation(qData, modelAnswer, resolved);
@@ -5070,7 +5287,7 @@ export function GenerateAcademicQuestionPackage(context = {}) {
       format: qData.format || 'Theory',
       difficulty: resolved.difficulty,
       academicLevel: resolved.academicLevel,
-      bloomLevel: qData.verifiedReference?.bloomLevel || (isMcq ? 'Understanding' : 'Application'),
+      bloomLevel: itemMetaRef?.bloomLevel || (isMcq ? 'Understanding' : 'Application'),
       questionText: qData.questionText,
       options,
       correctIndex,
@@ -5087,7 +5304,7 @@ export function GenerateAcademicQuestionPackage(context = {}) {
         stepByStepSolution: qData.numericalDetails.stepByStep || qData.numericalDetails.stepByStepSolution || ''
       } : null,
       conceptAnalysis,
-      expectedKeywords: qData.verifiedReference?.expectedKeywords || [resolved.concept.toLowerCase(), resolved.topic.toLowerCase(), 'mechanism', 'analysis'],
+      expectedKeywords: itemMetaRef?.expectedKeywords || [resolved.concept.toLowerCase(), resolved.topic.toLowerCase(), 'mechanism', 'analysis'],
       rubric: qData.verifiedReference?.rubric || {
         'Technical Accuracy': '50% for core concept articulation',
         'Analytical Rigor': '50% for governing relations and boundary constraints'
