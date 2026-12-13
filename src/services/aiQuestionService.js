@@ -503,7 +503,7 @@ const SUBJECT_DOMAINS = {
   },
   // FPGA, VLSI & Digital System Design
   fpga_vlsi: {
-    matchKeywords: ['fpga', 'field programmable gate array', 'vlsi', 'verilog', 'vhdl', 'systemverilog', 'lut', 'clb', 'bram', 'dsp slice', 'timing closure', 'sta', 'rtl', 'asic', 'digital design', 'digital electronics', 'metastability', 'timing analysis', 'setup time', 'hold time', 'bitstream', 'vivado', 'quartus', 'clock skew', 'fsm', 'electronics and communication', 'ece'],
+    matchKeywords: ['fpga', 'field programmable gate array', 'vlsi', 'cmos', 'cmos inverter', 'verilog', 'vhdl', 'systemverilog', 'lut', 'clb', 'bram', 'dsp slice', 'timing closure', 'sta', 'rtl', 'asic', 'digital design', 'digital electronics', 'metastability', 'timing analysis', 'setup time', 'hold time', 'bitstream', 'vivado', 'quartus', 'clock skew', 'fsm', 'electronics and communication', 'ece'],
     questions: [
       {
         questionText: 'In modern SRAM-based FPGA architecture, how do Look-Up Tables (LUTs) implement arbitrary Boolean logic functions?',
@@ -686,7 +686,7 @@ const SUBJECT_DOMAINS = {
   },
   // Semiconductor Devices / MOSFET / CMOS
   mosfet_semiconductor: {
-    matchKeywords: ['mosfet', 'cmos', 'threshold voltage', 'channel inversion', 'drain current', 'pinch-off', 'nmos', 'pmos', 'field effect transistor'],
+    matchKeywords: ['mosfet', 'threshold voltage', 'channel inversion', 'drain current', 'pinch-off', 'nmos', 'pmos', 'field effect transistor'],
     questions: [
       {
         questionText: 'For an enhancement-mode n-channel MOSFET, what condition must Vgs and Vds satisfy for the device to operate in the saturation (pinch-off) region?',
@@ -1682,7 +1682,7 @@ const SUBJECT_DOMAINS = {
 
   // Power Systems & Power Electronics
   power_systems: {
-    matchKeywords: ['power electronics', 'power systems', 'inverter', 'rectifier', 'converter', 'buck', 'boost', 'pwm', 'transformer', 'transmission line', 'motor', 'generator'],
+    matchKeywords: ['power electronics', 'power systems', 'power inverter', 'pwm inverter', 'h-bridge inverter', 'rectifier', 'converter', 'buck', 'boost', 'pwm', 'transformer', 'transmission line', 'motor', 'generator'],
     questions: [
       {
         questionText: 'In a DC-DC Buck converter operating in Continuous Conduction Mode (CCM), what is the relationship between output voltage Vo, input voltage Vin, and switch duty cycle D?',

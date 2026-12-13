@@ -739,33 +739,7 @@ Return STRICT JSON:
     // Fill remaining count using deterministic domain/document-grounded generator (subject-locked & zero duplicates)
     if (validatedQuestions.length < targetCount && !strictDocumentOnly) {
       const remaining = targetCount - validatedQuestions.length;
-      const domainQuestions = generateOfflineDeepQuestions(cleanTopic, targetCount, docEvidenceForExtract, cleanSubject);
-      for (const dq of domainQuestions) {
-        if (validatedQuestions.length >= targetCount) break;
-        const normalizedDq = { ...dq, subject: cleanSubject, topic: cleanTopic, sourceType: 'offline_ontology' };
-        const crossCheck = dynamicKnowledgeBase.checkCrossSubjectMismatch(
-          cleanSubject,
-          cleanTopic,
-          `${normalizedDq.questionText || ''} ${(normalizedDq.options || []).join(' ')}`
-        );
-        if (crossCheck.contaminated) continue;
-        const val = outputValidator.validate(normalizedDq, {
-          subject: cleanSubject,
-          topic: cleanTopic,
-          subtopics: resolvedSubtopics,
-          knowledgeKeywords: kbKeywords,
-          previouslyAskedQuestions: [...priorSeed, ...validatedQuestions]
-        });
-        if (!val.isValid) continue;
-        const dup = duplicateDetector.checkDuplicate(normalizedDq, [...priorSeed, ...validatedQuestions], { subject: cleanSubject, topic: cleanTopic });
-        if (!dup.isDuplicate && !seenTexts.has((normalizedDq.questionText || '').toLowerCase())) {
-          duplicateDetector.recordFingerprint(normalizedDq, { subject: cleanSubject, topic: cleanTopic, subtopic: normalizedDq.subtopic || cleanTopic });
-          validatedQuestions.push(normalizedDq);
-          seenIds.add(normalizedDq.id);
-          seenTexts.add((normalizedDq.questionText || '').toLowerCase());
-        }
-      }
-      // Pull unseen syllabus/subtopic entries cleanly using seenQuestionIds (never repeat same question)
+      // 1. Prioritize verified syllabus / AcademicAssessmentEngine entries before legacy domain banks
       let extraIdx = validatedQuestions.length + 1;
       let attempts = 0;
       while (validatedQuestions.length < targetCount && attempts < remaining + 10) {
@@ -790,6 +764,34 @@ Return STRICT JSON:
           }
         } else if (pkg && (pkg.error === 'INSUFFICIENT_QUESTION_DIVERSITY' || pkg.error === 'INSUFFICIENT_TOPIC_KNOWLEDGE')) {
           break;
+        }
+      }
+      if (validatedQuestions.length < targetCount) {
+        const domainQuestions = generateOfflineDeepQuestions(cleanTopic, targetCount, docEvidenceForExtract, cleanSubject);
+        for (const dq of domainQuestions) {
+          if (validatedQuestions.length >= targetCount) break;
+          const normalizedDq = { ...dq, subject: cleanSubject, topic: cleanTopic, sourceType: 'offline_ontology' };
+          const crossCheck = dynamicKnowledgeBase.checkCrossSubjectMismatch(
+            cleanSubject,
+            cleanTopic,
+            `${normalizedDq.questionText || ''} ${(normalizedDq.options || []).join(' ')}`
+          );
+          if (crossCheck.contaminated) continue;
+          const val = outputValidator.validate(normalizedDq, {
+            subject: cleanSubject,
+            topic: cleanTopic,
+            subtopics: resolvedSubtopics,
+            knowledgeKeywords: kbKeywords,
+            previouslyAskedQuestions: [...priorSeed, ...validatedQuestions]
+          });
+          if (!val.isValid) continue;
+          const dup = duplicateDetector.checkDuplicate(normalizedDq, [...priorSeed, ...validatedQuestions], { subject: cleanSubject, topic: cleanTopic });
+          if (!dup.isDuplicate && !seenTexts.has((normalizedDq.questionText || '').toLowerCase())) {
+            duplicateDetector.recordFingerprint(normalizedDq, { subject: cleanSubject, topic: cleanTopic, subtopic: normalizedDq.subtopic || cleanTopic });
+            validatedQuestions.push(normalizedDq);
+            seenIds.add(normalizedDq.id);
+            seenTexts.add((normalizedDq.questionText || '').toLowerCase());
+          }
         }
       }
     }
