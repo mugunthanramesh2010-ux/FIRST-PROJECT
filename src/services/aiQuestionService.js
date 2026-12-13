@@ -2242,14 +2242,14 @@ export function generateQuestionsFromDocument(documentText, topic, count = 10) {
     .replace(/\[[^\]]+\]/g, ' ')
     .split(/\n\n+|\r\n\r\n+/)
     .map(p => p.replace(/\s+/g, ' ').trim())
-    .filter(p => p.length > 35 && !isContainerMetadata(p));
+    .filter(p => p.length > 35 && !isContainerMetadata(p) && !/^#+\s/.test(p));
 
   if (paragraphs.length < count) {
     const sentFallback = documentText
       .replace(/\[[^\]]+\]/g, ' ')
       .split(/(?<=[.!?])\s+|\r?\n/)
       .map(s => s.replace(/\s+/g, ' ').trim())
-      .filter(s => s.length > 30 && !isContainerMetadata(s));
+      .filter(s => s.length > 30 && !isContainerMetadata(s) && !/^#+\s/.test(s));
     if (sentFallback.length > paragraphs.length) {
       paragraphs = sentFallback;
     }
@@ -2258,11 +2258,11 @@ export function generateQuestionsFromDocument(documentText, topic, count = 10) {
   const questions = [];
   const cleanTopic = topic || 'Uploaded Subject Material';
 
-  paragraphs.slice(0, count * 2).forEach((para, idx) => {
-    if (questions.length >= count) return;
+  for (let idx = 0; idx < paragraphs.length && questions.length < count; idx++) {
+    const para = paragraphs[idx];
     const sentences = para.split(/(?<=[.!?])\s+/).map(s => s.trim()).filter(s => s.length >= 40);
-    const keySentence = sentences[0] || (para.length >= 45 ? para.slice(0, 180) : '');
-    if (!keySentence || keySentence.length < 40) return;
+    const keySentence = sentences[0] || (para.length >= 45 && /[.!?]/.test(para) ? para.slice(0, 180) : '');
+    if (!keySentence || keySentence.length < 40) continue;
     const supportingSentence = sentences[1] || '';
 
     const techTerms = Array.from(new Set(
@@ -2283,7 +2283,7 @@ export function generateQuestionsFromDocument(documentText, topic, count = 10) {
         !mechanismMatch &&
         !defMatch &&
         !numMatch) {
-      return;
+      continue;
     }
 
     let questionText = '';
@@ -2411,7 +2411,7 @@ export function generateQuestionsFromDocument(documentText, topic, count = 10) {
       hints,
       expectedKeywords: Array.from(new Set([cleanTopic.toLowerCase(), focusSubject.toLowerCase(), secondaryTerm.toLowerCase()]))
     });
-  });
+  }
 
   return questions;
 }

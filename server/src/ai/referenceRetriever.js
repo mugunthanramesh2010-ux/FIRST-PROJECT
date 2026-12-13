@@ -26,7 +26,7 @@ export class ReferenceRetriever {
   retrievePassages(facultyId, subjectId, queryTopic, maxPassages = 5, options = {}) {
     let opts = options;
     if (typeof queryTopic === 'object' && queryTopic !== null) {
-      opts = queryTopic;
+      opts = { ...options, ...queryTopic };
       facultyId = opts.facultyId || facultyId;
       subjectId = opts.subjectId || subjectId;
       queryTopic = opts.topic || opts.queryTopic || '';
