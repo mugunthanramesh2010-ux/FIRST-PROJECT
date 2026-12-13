@@ -577,9 +577,9 @@ export function getTopicKnowledgeMap(subjectName, topicName, dynamicKnowledge = 
   // 0. If dynamic knowledge (from uploaded docs / DynamicKnowledgeBase) is provided, use its concepts & DAG directly
   if (dynamicKnowledge && Array.isArray(dynamicKnowledge.concepts) && dynamicKnowledge.concepts.length > 0) {
     return {
-      subjectName: dynamicKnowledge.subject || subjectName || 'Academic Discipline',
+      subjectName: dynamicKnowledge.subject || subjectName || '',
       topicId: dynamicKnowledge.topicId || normTopic.replace(/\s+/g, '_'),
-      topicName: dynamicKnowledge.topic || topicName || 'Assigned Topic',
+      topicName: dynamicKnowledge.topic || topicName || '',
       description: dynamicKnowledge.knowledgeDimensions?.topicDefinition || `Acquired knowledge map for ${topicName}`,
       concepts: dynamicKnowledge.concepts.map((c, idx) => ({
         id: c.id || `dyn_c_${idx + 1}`,
@@ -636,9 +636,9 @@ export function getTopicKnowledgeMap(subjectName, topicName, dynamicKnowledge = 
         };
       });
       return {
-        subjectName: subjectName || 'Academic Discipline',
+        subjectName: subjectName || '',
         topicId: normTopic.replace(/\s+/g, '_'),
-        topicName: topicName || 'Assigned Topic',
+        topicName: topicName || '',
         description: `Document-grounded knowledge map for ${topicName}`,
         concepts: docConcepts
       };

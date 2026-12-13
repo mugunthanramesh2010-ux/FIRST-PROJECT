@@ -103,8 +103,9 @@ export async function generateQuestionsWithAI(topic, options = {}) {
 
     if (proxyRes.ok) {
       const result = await proxyRes.json();
-      if (result.success && result.data?.questions && Array.isArray(result.data.questions) && result.data.questions.length > 0) {
-        return result.data.questions.map((q, idx) => normalizeQuestion(q, idx, topic, cleanSubject));
+      const qArr = result.questions || result.data?.questions;
+      if (result.success && Array.isArray(qArr) && qArr.length > 0) {
+        return qArr.map((q, idx) => normalizeQuestion(q, idx, topic, cleanSubject));
       }
     }
   } catch (err) {

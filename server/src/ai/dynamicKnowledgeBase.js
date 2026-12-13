@@ -114,7 +114,7 @@ export class DynamicKnowledgeBase {
     }
     return {
       domainSchemaType: 'general_academic',
-      academicDomain: subjectName || 'Academic Discipline',
+      academicDomain: String(subjectName || '').trim(),
       focusDimensions: ['definitions', 'mechanisms', 'relationships', 'applications', 'limitations']
     };
   }

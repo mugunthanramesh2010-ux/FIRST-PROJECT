@@ -67,13 +67,15 @@ export default function VivaAnalyzerX({ onStartViva, currentUser }) {
   const [activePreviewIndex, setActivePreviewIndex] = useState(0);
   const [showAnswerKeyInPreview, setShowAnswerKeyInPreview] = useState(false);
   const [expandedHintLevel, setExpandedHintLevel] = useState(1);
+  const [isAiGenerating, setIsAiGenerating] = useState(false);
+  const [insufficiencyNotice, setInsufficiencyNotice] = useState('');
 
   // Resolve active subject & topic objects
   const activeSubject = useMemo(() => {
     if (selectedSubjectId === 'custom') {
       return {
         id: 'custom',
-        name: customSubjectInput.trim() || 'Custom Discipline',
+        name: customSubjectInput.trim(),
         icon: '🎓',
         topics: []
       };
@@ -91,7 +93,7 @@ export default function VivaAnalyzerX({ onStartViva, currentUser }) {
     }
     return activeSubject?.topics?.find(t => t.id === selectedTopicId) || activeSubject?.topics?.[0] || {
       id: 'default_topic',
-      name: 'Core Principles',
+      name: '',
       concepts: []
     };
   }, [activeSubject, selectedTopicId, customTopicInput]);
@@ -99,43 +101,109 @@ export default function VivaAnalyzerX({ onStartViva, currentUser }) {
   // Update concepts list when topic changes
   useEffect(() => {
     const rawTopicName = customTopicInput.trim() || activeTopic?.name || '';
-    const rawSubjName = customSubjectInput.trim() || activeSubject?.name || '';
+    const rawSubjName = (selectedSubjectId === 'custom' ? customSubjectInput.trim() : activeSubject?.name) || '';
 
-    if (rawTopicName) {
+    if (rawTopicName && rawSubjName) {
       const result = autoDetectConcepts(rawSubjName, rawTopicName);
       setDetectedConceptsList(result.concepts || []);
       if (!selectedConcept || !result.concepts?.includes(selectedConcept)) {
-        setSelectedConcept(result.concepts?.[0] || 'All Key Concepts in Topic');
+        setSelectedConcept(result.concepts?.[0] || '');
       }
+    } else {
+      setDetectedConceptsList([]);
+      setSelectedConcept('');
     }
-  }, [activeSubject, activeTopic, customTopicInput, customSubjectInput]);
+  }, [activeSubject, activeTopic, selectedSubjectId, customTopicInput, customSubjectInput]);
 
-  // Trigger Grounded Question Generation whenever parameters change
+  // Trigger Grounded Question Generation whenever parameters change (Registry first -> Open-World /api/ai/generate)
   useEffect(() => {
-    const subjName = customSubjectInput.trim() || activeSubject.name;
-    const topName = customTopicInput.trim() || activeTopic.name;
-    const conceptName = selectedConcept || detectedConceptsList[0] || 'Core Fundamental Mechanism';
+    let cancelled = false;
+    const subjName = ((selectedSubjectId === 'custom' ? customSubjectInput.trim() : activeSubject.name) || '').trim();
+    const topName = (customTopicInput.trim() || activeTopic.name || '').trim();
+    const conceptName = selectedConcept || detectedConceptsList[0] || '';
 
-    const questions = generateConceptGroundedQuestions(subjName, topName, conceptName, {
+    if (!subjName || !topName) {
+      setGeneratedPackage([]);
+      setInsufficiencyNotice('Enter both Subject Name and Topic Name to acquire concepts and synthesize validated viva questions.');
+      return;
+    }
+
+    const syncQuestions = generateConceptGroundedQuestions(subjName, topName, conceptName, {
       questionType,
       difficulty,
       count: questionCount,
       assessmentMode
-    });
+    }).filter(q => q && q.valid !== false && q.questionText);
 
-    setGeneratedPackage(questions);
-    setActivePreviewIndex(0);
+    if (syncQuestions.length > 0) {
+      setGeneratedPackage(syncQuestions);
+      setInsufficiencyNotice('');
+      setActivePreviewIndex(0);
+      return;
+    }
+
+    // Open-world / Unregistered Subject & Topic -> dynamically discover via backend DomainQuestionPlanner + llama3.2:latest
+    setIsAiGenerating(true);
+    setInsufficiencyNotice('');
+    fetch('/api/ai/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        subject: subjName,
+        topic: topName,
+        concept: conceptName || topName,
+        count: questionCount,
+        difficulty,
+        questionType: questionType === 'mixed' ? 'mcq' : questionType
+      })
+    })
+      .then(res => res.json())
+      .then(data => {
+        if (cancelled) return;
+        const aiList = (data?.questions || data?.data?.questions || []).filter(q => q && q.questionText);
+        if (data?.success && aiList.length > 0) {
+          const formatted = aiList.map((q, idx) => ({
+            ...normalizeQuestion(q, idx, topName, subjName),
+            subject: subjName,
+            topic: topName,
+            concept: q.concept || conceptName || topName,
+            assignedMarks: Math.round(100 / aiList.length),
+            isVerified: true,
+            valid: true
+          }));
+          setGeneratedPackage(formatted);
+          setActivePreviewIndex(0);
+          setInsufficiencyNotice('');
+          const discoveredConcepts = Array.from(new Set(formatted.map(q => q.concept).filter(Boolean)));
+          if (discoveredConcepts.length > 0) {
+            setDetectedConceptsList(discoveredConcepts);
+          }
+        } else {
+          setGeneratedPackage([]);
+          setInsufficiencyNotice(data?.diversityNotice || data?.message || `Insufficient validated academic knowledge for "${subjName} -> ${topName}". Provide a narrower subtopic or upload reference material.`);
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setGeneratedPackage([]);
+        setInsufficiencyNotice(`Unable to synthesize grounded questions for "${subjName} -> ${topName}" offline without reference material.`);
+      })
+      .finally(() => {
+        if (!cancelled) setIsAiGenerating(false);
+      });
+
+    return () => { cancelled = true; };
   }, [
     activeSubject,
     activeTopic,
+    selectedSubjectId,
     selectedConcept,
     questionType,
     difficulty,
     questionCount,
     assessmentMode,
     customSubjectInput,
-    customTopicInput,
-    detectedConceptsList
+    customTopicInput
   ]);
 
   // Handle Manual Auto-Detect Concepts Click
@@ -143,14 +211,16 @@ export default function VivaAnalyzerX({ onStartViva, currentUser }) {
     soundEffects.playClick();
     setIsAutoDetecting(true);
     setTimeout(() => {
-      const subjName = customSubjectInput.trim() || activeSubject.name;
-      const topName = customTopicInput.trim() || activeTopic.name;
-      const result = autoDetectConcepts(subjName, topName);
-      setDetectedConceptsList(result.concepts || []);
-      setSelectedConcept(result.concepts?.[0] || 'All Key Concepts');
+      const subjName = ((selectedSubjectId === 'custom' ? customSubjectInput.trim() : activeSubject.name) || '').trim();
+      const topName = (customTopicInput.trim() || activeTopic.name || '').trim();
+      if (subjName && topName) {
+        const result = autoDetectConcepts(subjName, topName);
+        setDetectedConceptsList(result.concepts || []);
+        setSelectedConcept(result.concepts?.[0] || '');
+      }
       setIsAutoDetecting(false);
       soundEffects.playSuccess();
-    }, 450);
+    }, 300);
   };
 
   // Launch Viva into existing assessment arena
@@ -158,16 +228,19 @@ export default function VivaAnalyzerX({ onStartViva, currentUser }) {
     soundEffects.playClick();
     if (!generatedPackage || generatedPackage.length === 0) return;
 
-    const subjName = customSubjectInput.trim() || activeSubject.name;
-    const topName = customTopicInput.trim() || activeTopic.name;
+    const subjName = ((selectedSubjectId === 'custom' ? customSubjectInput.trim() : activeSubject.name) || '').trim();
+    const topName = (customTopicInput.trim() || activeTopic.name || '').trim();
+    if (!subjName || !topName) return;
     const title = `${subjName} — ${topName}`;
 
     // Synthesize topic model compatible with existing assessment engine
-    const normalizedQuestions = generatedPackage.map((q, idx) => normalizeQuestion(q, idx, topName));
+    const normalizedQuestions = generatedPackage.map((q, idx) => normalizeQuestion(q, idx, topName, subjName));
 
     const topicModel = {
       title,
-      fullName: `${topName} (${selectedConcept || 'Comprehensive Concepts'})`,
+      subject: subjName,
+      topic: topName,
+      fullName: `${topName}${selectedConcept ? ` (${selectedConcept})` : ''}`,
       domain: subjName,
       category: 'Viva Analyzer X Grounded Examination',
       complexity: difficulty === 'Foundation' ? 2 : difficulty === 'Proficient' ? 3.5 : 5,
@@ -581,6 +654,23 @@ export default function VivaAnalyzerX({ onStartViva, currentUser }) {
                 </button>
               ))}
             </div>
+
+            {/* Open-World Knowledge Discovery / Insufficiency Status */}
+            {isAiGenerating && (
+              <div className="p-4 rounded-xl bg-[#FFF8E8] border border-[#E2D3A7] text-xs font-bold text-[#8B5E34] flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-[#B7791F] animate-pulse" />
+                <span>Discovering concepts & generating domain-specific questions via active AI engine...</span>
+              </div>
+            )}
+            {!isAiGenerating && insufficiencyNotice && generatedPackage.length === 0 && (
+              <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-900 space-y-1">
+                <div className="font-bold flex items-center gap-1.5">
+                  <AlertCircle className="w-4 h-4 text-amber-700" />
+                  <span>Insufficient Validated Knowledge</span>
+                </div>
+                <p>{insufficiencyNotice}</p>
+              </div>
+            )}
 
             {/* Question Details Card */}
             {previewQ && (

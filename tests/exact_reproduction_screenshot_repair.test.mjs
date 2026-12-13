@@ -53,12 +53,13 @@ it('2. handleNextQuestion in App.jsx must NOT inject [Foundational Reinforcement
   assert.ok(!appContent.includes('Reviewing the underlying causal mechanism for'), 'App.jsx must not contain Reviewing the underlying causal mechanism');
 });
 
-// 3. QuestionPage.jsx: must NOT fall back to hardcoded 'Biotechnology' when subject is undefined
-it('3. QuestionPage.jsx badge fallbacks must not hardcode Biotechnology for all subjects', () => {
+// 3. QuestionPage.jsx: must NOT fall back to hardcoded 'Biotechnology' or display generic placeholders when subject/topic is missing
+it('3. QuestionPage.jsx badge fallbacks must not hardcode Biotechnology or display generic placeholder labels', () => {
   const qpContent = fs.readFileSync(path.resolve('src/components/pages/QuestionPage.jsx'), 'utf-8');
   assert.ok(!qpContent.includes("question?.subject || 'Biotechnology'"), 'QuestionPage must not fall back to hardcoded Biotechnology');
   assert.ok(!qpContent.includes("question?.topic || 'Bioreactor Design'"), 'QuestionPage must not fall back to hardcoded Bioreactor Design');
-  assert.ok(qpContent.includes("question?.subject || 'Academic Discipline'"), 'QuestionPage must use generic academic discipline fallback');
+  assert.ok(!qpContent.includes("question?.subject || 'Academic Discipline'"), 'QuestionPage must not display Academic Discipline placeholder');
+  assert.ok(qpContent.includes('Validated Topic Knowledge Required'), 'QuestionPage must render recoverable insufficient-knowledge state instead of placeholder text');
 });
 
 // 4. ValidateQuestion strictly rejects any question containing [Foundational Reinforcement] or OS in Biotech context

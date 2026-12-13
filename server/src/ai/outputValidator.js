@@ -163,17 +163,28 @@ export class OutputValidator {
       checks.reasons.push('Model output contains unsafe scripts or dangerous markup.');
     }
 
-    // 5. Topic Grounding & Cross-Discipline Quarantine Checks
+    // 5. Topic Grounding, Strict Metadata Validation & Cross-Discipline Quarantine Checks
     const topic = String(context.topic || '').toLowerCase();
     const subject = String(context.subject || '').toLowerCase();
     const qLower = currentText.toLowerCase();
 
-    // Check banned inflated phrasing
+    const META_PLACEHOLDER_RE = /^(academic discipline|syllabus topic|assigned concept|curriculum topic|core concept|assigned topic|universal domain|default topic|unassigned|all key concepts|core fundamental mechanism|custom discipline|core principles|core topic)$/i;
+    const rawMetaSubj = String(question.subject || context.subject || '').trim();
+    const rawMetaTop = String(question.topic || context.topic || '').trim();
+    const rawMetaConcept = String(question.concept || question.conceptId || context.concept || '').trim();
+    if (!rawMetaSubj || !rawMetaTop || META_PLACEHOLDER_RE.test(rawMetaSubj) || META_PLACEHOLDER_RE.test(rawMetaTop) || META_PLACEHOLDER_RE.test(rawMetaConcept)) {
+      checks.topicGrounded = false;
+      checks.reasons.push(`Invalid or placeholder academic metadata rejected (subject="${rawMetaSubj}", topic="${rawMetaTop}", concept="${rawMetaConcept}").`);
+    }
+
+    // Check banned inflated / generic placeholder phrasing
     if (currentText.includes('Foundational Principles, Definitions & Structural Axioms')) {
       checks.reasons.push('Question contains banned padding phrase: "Foundational Principles, Definitions & Structural Axioms".');
     }
-    if (qLower.includes('core operational mechanism and governing significance')) {
-      checks.reasons.push('Question contains banned template phrase: "core operational mechanism and governing significance".');
+    if (qLower.includes('core operational mechanism and governing significance') ||
+        qLower.includes('explain the conceptual mechanism and governing equations for this topic') ||
+        qLower.includes('explain the core operational boundary conditions of this topic')) {
+      checks.reasons.push('Question contains banned generic fallback template phrasing.');
     }
     if (qLower.includes('core theoretical framework')) {
       checks.reasons.push('Question contains banned template phrase: "Core Theoretical Framework".');

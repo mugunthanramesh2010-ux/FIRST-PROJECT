@@ -3,6 +3,10 @@ import {
   GenerateAcademicQuestionPackage,
   ValidateQuestion
 } from '../src/services/academicAssessmentEngine.js';
+import {
+  autoDetectConcepts,
+  generateConceptGroundedQuestions
+} from '../src/services/subjectConceptOntology.js';
 import { generateQuestionsFromDocument } from '../src/services/aiQuestionService.js';
 import { domainQuestionPlanner } from '../server/src/ai/domainQuestionPlanner.js';
 import { outputValidator } from '../server/src/ai/outputValidator.js';
@@ -218,6 +222,23 @@ Static timing closure in a 6-input LUT architecture requires keeping combination
     assessmentManager.saveAttempts();
     assessmentManager.saveAssessments();
   }
+
+  // 6. Strict Placeholder Metadata & Fallback Template Rejection Check
+  const phDetect = autoDetectConcepts('Academic Discipline', 'Syllabus Topic');
+  assert.equal(phDetect.subject, '', 'Must strip Academic Discipline placeholder');
+  assert.equal(phDetect.topic, '', 'Must strip Syllabus Topic placeholder');
+  const emptyGen = generateConceptGroundedQuestions('', '', '');
+  assert.deepEqual(emptyGen, [], 'Must never fabricate questions from missing subject/topic');
+
+  const phOutVal = outputValidator.validate({
+    subject: 'Academic Discipline',
+    topic: 'Syllabus Topic',
+    concept: 'Assigned Concept',
+    type: 'text',
+    questionText: 'Explain the conceptual mechanism and governing equations for this topic.',
+    hints: ['a', 'b', 'c', 'd']
+  }, { subject: 'Academic Discipline', topic: 'Syllabus Topic' });
+  assert.equal(phOutVal.isValid, false, 'OutputValidator MUST reject placeholder metadata & fallback stem');
 
   console.log('ALL Domain Planner, Specificity Gate, Document Extraction & Integrity Overhaul Tests PASSED!');
 }

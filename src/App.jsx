@@ -168,11 +168,14 @@ export default function App() {
 
   // Security: Protect answer key, model answers, and hidden rubrics during student assessment
   const getStudentSafeQuestion = (rawQ) => {
-    if (!rawQ) return null;
+    if (!rawQ || rawQ.valid === false) return null;
+    const rawText = String(rawQ.questionText || rawQ.text || '').trim();
+    if (!rawText) return null;
+    const isPlaceholder = (s) => /^(academic discipline|syllabus topic|assigned concept|curriculum topic|core concept|assigned topic|universal domain|default topic|unassigned)$/i.test(String(s || '').trim());
     const isStudentAssessment = currentUser?.role === 'student' || Boolean(activeAssignmentId);
-    const resolvedSubject = rawQ.subject || topicModel?.subject || activeSubjectName || 'Academic Discipline';
-    const resolvedTopic = rawQ.topic || topicModel?.topic || topicModel?.title || 'Syllabus Topic';
-    const resolvedConcept = rawQ.concept || rawQ.topic || resolvedTopic;
+    const resolvedSubject = [!isPlaceholder(rawQ.subject) && rawQ.subject, !isPlaceholder(topicModel?.subject) && topicModel?.subject, !isPlaceholder(activeSubjectName) && activeSubjectName].find(Boolean) || '';
+    const resolvedTopic = [!isPlaceholder(rawQ.topic) && rawQ.topic, !isPlaceholder(topicModel?.topic) && topicModel?.topic, !isPlaceholder(topicModel?.title) && topicModel?.title].find(Boolean) || '';
+    const resolvedConcept = [!isPlaceholder(rawQ.concept) && rawQ.concept, resolvedTopic].find(Boolean) || '';
 
     if (!isStudentAssessment) {
       return {
@@ -195,18 +198,22 @@ export default function App() {
   const handleTopicSelected = (newModel, subjectName = '', totalMarks = 100, mode = 'Mixed', assignmentId = null) => {
     setActiveAssignmentId(assignmentId || null);
     setActiveAttemptId(newModel?.attemptId || null);
-    const authSubject = subjectName || newModel?.subject || newModel?.domain || 'Academic Discipline';
-    const authTopic = newModel?.topic || newModel?.title || 'Core Topic';
+    const isPlaceholder = (s) => /^(academic discipline|syllabus topic|assigned concept|curriculum topic|core concept|assigned topic|universal domain|default topic|unassigned)$/i.test(String(s || '').trim());
+    const authSubject = [!isPlaceholder(subjectName) && subjectName, !isPlaceholder(newModel?.subject) && newModel?.subject, !isPlaceholder(newModel?.domain) && newModel?.domain].find(Boolean) || '';
+    const authTopic = [!isPlaceholder(newModel?.topic) && newModel?.topic, !isPlaceholder(newModel?.title) && newModel?.title].find(Boolean) || '';
 
-    // Authoritative propagation: Ensure model and every single question carries authoritative subject and topic
+    // Authoritative propagation: Ensure model and every single question carries valid authoritative subject and topic
     const isBiotech = /biotech|bio/i.test(authSubject);
-    const patchedQuestions = (newModel?.questions || []).map((q, idx) => {
-      const hasBioLeak = !isBiotech && /oxygen transfer|bioreactor|kla|fermentation|culture broth/i.test(
-        String(q.concept || '') + ' ' + String(q.learningObjective || '') + ' ' + String(q.questionText || '')
-      );
-      if (q.subject !== authSubject || q.topic !== authTopic || hasBioLeak) {
-        return {
-          ...GenerateAcademicQuestionPackage({
+    const patchedQuestions = (newModel?.questions || [])
+      .map((q, idx) => {
+        if (!q || q.valid === false) return null;
+        const qText = String(q.questionText || q.text || '').trim();
+        if (!qText) return null;
+        const hasBioLeak = !isBiotech && /oxygen transfer|bioreactor|kla|fermentation|culture broth/i.test(
+          String(q.concept || '') + ' ' + String(q.learningObjective || '') + ' ' + qText
+        );
+        if (q.subject !== authSubject || q.topic !== authTopic || hasBioLeak) {
+          const regen = GenerateAcademicQuestionPackage({
             subjectName: authSubject,
             topic: authTopic,
             concept: hasBioLeak ? authTopic : (q.concept || authTopic),
@@ -214,20 +221,32 @@ export default function App() {
             difficulty: q.difficulty || 'Intermediate',
             documentContext: newModel?.documentContext || '',
             index: idx + 1
-          }),
-          index: idx,
+          });
+          if (!regen || regen.valid === false || !regen.questionText) {
+            return hasBioLeak ? null : {
+              ...q,
+              index: idx,
+              subject: authSubject,
+              topic: authTopic,
+              concept: q.concept || authTopic
+            };
+          }
+          return {
+            ...regen,
+            index: idx,
+            subject: authSubject,
+            topic: authTopic
+          };
+        }
+        return {
+          ...q,
           subject: authSubject,
-          topic: authTopic
+          topic: authTopic,
+          concept: q.concept || authTopic,
+          index: idx
         };
-      }
-      return {
-        ...q,
-        subject: authSubject,
-        topic: authTopic,
-        concept: q.concept || authTopic,
-        index: idx
-      };
-    });
+      })
+      .filter(Boolean);
 
     const patchedModel = {
       ...newModel,
@@ -479,8 +498,8 @@ export default function App() {
       const currentTopic = topicModel?.title || 'Subject';
 
       if (lastEval) {
-        const authSubject = topicModel?.subject || activeSubjectName || 'Academic Discipline';
-        const authTopic = topicModel?.topic || topicModel?.title || 'Core Topic';
+        const authSubject = topicModel?.subject || activeSubjectName || '';
+        const authTopic = topicModel?.topic || topicModel?.title || '';
 
         try {
           const adaptivePkg = selectAdaptiveNextQuestion({

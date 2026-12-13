@@ -315,19 +315,13 @@ export default function VivaArena({
   };
 
   const activeQuestion = weightedQuestions[currentQuestionIndex] || weightedQuestions[0] || {
-    id: 'fallback_1',
-    text: 'Explain the core operational boundary conditions of this topic.',
+    id: '',
+    text: '',
+    questionText: '',
     level: 1,
     assignedMarks: 25,
-    evolutionStage: 'Stage 1: Fundamentals (What)',
     type: 'text',
-    hints: {
-      level1: 'Focus on primary governing equations and stability limits.',
-      level2: 'Analyze the transformation between input and output states.',
-      level3: 'Identify the primary parasitic or non-ideal constraints.',
-      level4: 'Synthesize the exact causal sequence leading to performance optimization.'
-    },
-    reasonWhy: 'Evaluates baseline physical / computational mechanics.'
+    isUnavailable: true
   };
 
   const isMcqView = assessmentMode === 'MCQ' || (assessmentMode === 'Mixed' && activeQuestion.type === 'mcq');
@@ -1009,7 +1003,9 @@ export default function VivaArena({
               </div>
 
               <h3 className="text-[22px] font-semibold text-[#F0F6FC] leading-snug">
-                {activeQuestion.text || activeQuestion.questionText}
+                {activeQuestion?.isUnavailable || (!activeQuestion.text && !activeQuestion.questionText)
+                  ? 'Validated Topic Knowledge Unavailable: Select a concrete topic or upload course reference notes before starting.'
+                  : (activeQuestion.text || activeQuestion.questionText)}
               </h3>
 
               {/* Multimodal: Mathematical / Derivation LaTeX Box */}

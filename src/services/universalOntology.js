@@ -736,9 +736,9 @@ export function generateUniversalTopicModel(rawTopic, domainHint = 'Universal Do
   if (!model) {
     const words = cleanTopic.split(/\s+/).filter(Boolean);
     const primaryTerm = words.slice(0, 3).join(' ');
-    const authSubj = (domainHint && domainHint !== 'Universal Domain' && domainHint !== 'Universal Cognitive Domain')
+    const authSubj = (domainHint && !/^(universal domain|universal cognitive domain|academic discipline)$/i.test(domainHint))
       ? domainHint
-      : (cleanTopic.toLowerCase().includes('engineering') ? cleanTopic : `${cleanTopic} Studies`);
+      : cleanTopic;
 
     const synthesized = {
       title: cleanTopic,
@@ -815,19 +815,23 @@ export function generateUniversalTopicModel(rawTopic, domainHint = 'Universal Do
 }
 
 // Asynchronously generates topic model using Ollama / OpenAI API with fallback
-export async function generateUniversalTopicModelAsync(rawTopic, domainCategory = 'Universal Domain', targetCount = 10, documentText = '', aiOptions = {}) {
-  const model = generateUniversalTopicModel(rawTopic, domainCategory, targetCount, documentText);
+export async function generateUniversalTopicModelAsync(rawTopic, domainCategory = '', targetCount = 10, documentText = '', aiOptions = {}) {
+  const cleanSubject = aiOptions?.subject || (domainCategory && !/^(universal domain|academic discipline)$/i.test(domainCategory) ? domainCategory : '') || rawTopic;
+  const model = generateUniversalTopicModel(rawTopic, cleanSubject, targetCount, documentText);
   try {
     const aiQuestions = await generateQuestionsWithAI(rawTopic, {
       count: targetCount,
       documentContext: documentText,
+      subject: cleanSubject,
       ...aiOptions
     });
     if (aiQuestions && Array.isArray(aiQuestions) && aiQuestions.length > 0) {
       const validatedList = aiQuestions
-        .map((q, idx) => normalizeQuestion(q, idx, rawTopic))
-        .filter(Boolean);
+        .map((q, idx) => normalizeQuestion(q, idx, rawTopic, cleanSubject))
+        .filter(q => q && q.valid !== false && q.questionText);
       if (validatedList.length > 0) {
+        model.subject = cleanSubject;
+        model.topic = rawTopic;
         model.questions = validatedList;
       }
     }

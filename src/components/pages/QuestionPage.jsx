@@ -264,7 +264,13 @@ export default function QuestionPage({
     return `${m}:${s < 10 ? '0' : ''}${s}`;
   };
 
-  const questionTitle = question?.questionText || question?.text || 'Explain the conceptual mechanism and governing equations for this topic.';
+  const isPlaceholderMeta = (v) => /^(academic discipline|syllabus topic|assigned concept|curriculum topic|core concept|assigned topic|universal domain|default topic|unassigned|all key concepts|core fundamental mechanism|custom discipline)$/i.test(String(v || '').trim());
+  const safeSubject = !isPlaceholderMeta(question?.subject) ? String(question?.subject || '').trim() : '';
+  const safeTopic = !isPlaceholderMeta(question?.topic) ? String(question?.topic || '').trim() : '';
+  const safeConcept = !isPlaceholderMeta(question?.concept) ? String(question?.concept || '').trim() : '';
+  const rawQuestionText = question?.valid === false ? '' : String(question?.questionText || question?.text || '').trim();
+  const questionTitle = rawQuestionText;
+  const hasMissingQuestion = !question || !questionTitle || !safeSubject || !safeTopic;
   const adaptiveNote = question?.adaptiveNote || null;
 
   const maskedStudentId = 'STU-***' + String(question?.studentRegNo || '04055').slice(-4);
@@ -672,15 +678,21 @@ export default function QuestionPage({
 
           {/* Subject Context & Format Badges */}
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            <span className="px-3 py-1 rounded-lg bg-[#FFF3D6] border border-[#E2D3A7] text-xs font-bold text-[#8B5E34]">
-              Subject: {question?.subject || 'Academic Discipline'}
-            </span>
-            <span className="px-3 py-1 rounded-lg bg-[#FFF3D6] border border-[#E2D3A7] text-xs font-bold text-[#8B5E34]">
-              Topic: {question?.topic || 'Syllabus Topic'}
-            </span>
-            <span className="px-3 py-1 rounded-lg bg-[#E6F4EA] border border-[#A8DAB5] text-xs font-bold text-[#2F855A]">
-              Concept: {question?.concept || 'Assigned Concept'}
-            </span>
+            {safeSubject && (
+              <span className="px-3 py-1 rounded-lg bg-[#FFF3D6] border border-[#E2D3A7] text-xs font-bold text-[#8B5E34]">
+                Subject: {safeSubject}
+              </span>
+            )}
+            {safeTopic && (
+              <span className="px-3 py-1 rounded-lg bg-[#FFF3D6] border border-[#E2D3A7] text-xs font-bold text-[#8B5E34]">
+                Topic: {safeTopic}
+              </span>
+            )}
+            {safeConcept && (
+              <span className="px-3 py-1 rounded-lg bg-[#E6F4EA] border border-[#A8DAB5] text-xs font-bold text-[#2F855A]">
+                Concept: {safeConcept}
+              </span>
+            )}
             {question?.format && (
               <span className={`px-3 py-1 rounded-lg text-xs font-bold border ${
                 question.format === 'Numerical'
@@ -703,9 +715,21 @@ export default function QuestionPage({
             )}
           </div>
 
-          <h2 className="text-2xl sm:text-3xl font-extrabold text-[#2D3748] leading-relaxed tracking-tight">
-            {questionTitle}
-          </h2>
+          {hasMissingQuestion ? (
+            <div className="p-5 rounded-2xl bg-amber-50 border-2 border-amber-300 text-amber-950 space-y-2">
+              <div className="font-extrabold text-base flex items-center gap-2">
+                <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0" />
+                <span>Validated Topic Knowledge Required</span>
+              </div>
+              <p className="text-xs sm:text-sm leading-relaxed text-amber-900">
+                {question?.message || 'Unable to resolve concrete subject, topic, and concept context for this item. Please select a valid topic or upload course reference material rather than using ungrounded placeholder prompts.'}
+              </p>
+            </div>
+          ) : (
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-[#2D3748] leading-relaxed tracking-tight">
+              {questionTitle}
+            </h2>
+          )}
 
           {/* Academic Vector SVG Diagram Region (Rendered only when question requires visual) */}
           {question?.diagramSvg && (

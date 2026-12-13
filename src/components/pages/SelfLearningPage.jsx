@@ -11,6 +11,7 @@ export default function SelfLearningPage({ onTopicSelected }) {
   const [selectedModel, setSelectedModel] = useState('llama3.2:1b');
   const [isGenerating, setIsGenerating] = useState(false);
   const [activeViewMode, setActiveViewMode] = useState('analyzer_x');
+  const [knowledgeGapError, setKnowledgeGapError] = useState('');
 
   useEffect(() => {
     checkOllamaAvailability().then(res => {
@@ -53,20 +54,37 @@ export default function SelfLearningPage({ onTopicSelected }) {
 
   const handleStart = async (topicName) => {
     if (isGenerating) return;
-    const chosen = (topicName || topicInput.trim() || 'FPGA Architecture & Static Timing Analysis').trim();
+    const rawInput = (topicName || topicInput.trim()).trim();
+    if (!rawInput) {
+      setKnowledgeGapError('Enter an academic subject or specific topic before starting.');
+      return;
+    }
+    const splitMatch = rawInput.match(/^([^:->]+?)(?:\s*(?::|->|—)\s*)(.+)$/);
+    const resolvedSubj = splitMatch ? splitMatch[1].trim() : rawInput;
+    const resolvedTop = splitMatch ? splitMatch[2].trim() : rawInput;
     const count = Math.min(100, Math.max(1, parseInt(questionCount, 10) || 10));
 
     setIsGenerating(true);
+    setKnowledgeGapError('');
     try {
-      // Generate dynamically with selected Ollama model or instant dynamic synthesizer
-      const model = await generateUniversalTopicModelAsync(chosen, 'Universal Domain', count, '', {
-        model: selectedModel
+      // Generate dynamically with active single model + DomainQuestionPlanner or validated registry
+      const model = await generateUniversalTopicModelAsync(resolvedTop, resolvedSubj, count, '', {
+        model: selectedModel,
+        subject: resolvedSubj
       });
-      onTopicSelected(model, chosen);
+      if (!model || !Array.isArray(model.questions) || model.questions.filter(q => q && q.valid !== false && q.questionText).length === 0) {
+        setKnowledgeGapError(`Insufficient validated knowledge found for "${resolvedSubj} -> ${resolvedTop}". Try entering both "Subject: Topic" or uploading course notes.`);
+        return;
+      }
+      onTopicSelected(model, resolvedSubj);
     } catch (err) {
       console.warn('Ollama generation exception handled, falling back:', err);
-      const fallbackModel = generateUniversalTopicModel(chosen, 'Universal Domain', count);
-      onTopicSelected(fallbackModel, chosen);
+      const fallbackModel = generateUniversalTopicModel(resolvedTop, resolvedSubj, count);
+      if (!fallbackModel || !Array.isArray(fallbackModel.questions) || fallbackModel.questions.filter(q => q && q.valid !== false && q.questionText).length === 0) {
+        setKnowledgeGapError(`Unable to generate grounded questions for "${resolvedTop}" offline without reference material.`);
+        return;
+      }
+      onTopicSelected(fallbackModel, resolvedSubj);
     } finally {
       setIsGenerating(false);
     }
@@ -174,6 +192,11 @@ export default function SelfLearningPage({ onTopicSelected }) {
                 />
                 <Search className="w-6 h-6 text-[#8B5E34] absolute left-3.5 top-1/2 -translate-y-1/2" />
               </div>
+              {knowledgeGapError && (
+                <p className="text-xs font-bold text-[#C53030] bg-[#FFF5F5] border border-[#FEB2B2] rounded-xl p-3">
+                  {knowledgeGapError}
+                </p>
+              )}
             </div>
 
             {/* Syllabus Preset Chips */}

@@ -3560,7 +3560,7 @@ export function resolveAcademicContext(inputContext = {}) {
     referenceMaterial = ''
   } = inputContext;
 
-  const BANNED_PLACEHOLDERS = /^(curriculum topic|core concept|core theoretical principles|general academic curriculum|foundational mechanism|direct formulation|operational performance|registered academic discipline|sample topic|default topic|unassigned|all key concepts|placeholder|general topic|assigned topic|custom topic)$/i;
+  const BANNED_PLACEHOLDERS = /^(academic discipline|syllabus topic|assigned concept|universal domain|curriculum topic|core concept|core theoretical principles|general academic curriculum|foundational mechanism|direct formulation|operational performance|registered academic discipline|sample topic|default topic|unassigned|all key concepts|placeholder|general topic|assigned topic|custom topic)$/i;
 
   let resolvedSubjectName = (subjectName || subject || '').trim();
   let resolvedTopicName = (scheduledTopic || topic || '').trim();

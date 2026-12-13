@@ -563,7 +563,7 @@ export function autoDetectConcepts(subjectName = '', topicName = '') {
   let cleanTop = (topicName || '').trim();
 
   // Strip placeholder strings to prevent propagating synthetic generic tokens
-  const isPlaceholder = (s) => /^(curriculum topic|core concept|core theoretical principles|general academic curriculum|foundational mechanism|direct formulation|operational performance|registered academic discipline|sample topic|default topic|unassigned|all key concepts|placeholder|general topic|assigned topic|custom topic)$/i.test(s);
+  const isPlaceholder = (s) => /^(academic discipline|syllabus topic|assigned concept|universal domain|curriculum topic|core concept|core theoretical principles|general academic curriculum|foundational mechanism|direct formulation|operational performance|registered academic discipline|sample topic|default topic|unassigned|all key concepts|placeholder|general topic|assigned topic|custom topic)$/i.test(s);
   if (isPlaceholder(cleanTop)) cleanTop = '';
   if (isPlaceholder(cleanSubj)) cleanSubj = '';
 
@@ -671,8 +671,8 @@ export function autoDetectConcepts(subjectName = '', topicName = '') {
 
   return {
     source: 'dynamic_synthesis',
-    subject: cleanSubj || cleanTop || 'Academic Discipline',
-    topic: cleanTop || cleanSubj || 'Assigned Topic',
+    subject: cleanSubj || cleanTop || '',
+    topic: cleanTop || cleanSubj || '',
     concepts: synthesizedConcepts
   };
 }
@@ -691,8 +691,11 @@ export function generateConceptGroundedQuestions(subject, topic, concept, config
     assessmentMode = 'practice' // 'practice' | 'strict_exam'
   } = config;
 
-  const cleanSubj = (subject || 'General Engineering').trim();
-  const cleanTop = (topic || 'Core Topic').trim();
+  const cleanSubj = (subject || '').trim();
+  const cleanTop = (topic || '').trim();
+  if (!cleanSubj || !cleanTop) {
+    return [];
+  }
   const detected = autoDetectConcepts(cleanSubj, cleanTop);
   const topicConcepts = detected.concepts || [];
   const targetCount = Math.max(1, Math.min(50, parseInt(count, 10) || 5));
