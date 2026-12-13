@@ -1311,7 +1311,7 @@ const SUBJECT_DOMAINS = {
           'In BCNF, every determinant must be a superkey.',
           'The correct answer is that for every X -> Y, X must strictly be a superkey.'
         ],
-        expectedKeywords: ['3nf', 'bcnf', 'functional dependency', 'superkey', 'prime attribute']
+        expectedKeywords: ['normalization', 'normal form', '3nf', 'bcnf', 'functional dependency', 'superkey', 'prime attribute']
       },
       {
         questionText: 'Explain the four ACID properties that guarantee transaction reliability in a Database Management System.',
@@ -2177,8 +2177,12 @@ export function generateOfflineDeepQuestions(rawTopic, targetCount = 10, documen
     const topicTokens = lower.split(/[\s,()/-]+/).filter(w => w.length >= 3);
     const domainQuestions = [...bestDomain.questions]
       .map(q => {
-        const hay = `${q.questionText || ''} ${(q.expectedKeywords || []).join(' ')}`.toLowerCase();
-        const rel = topicTokens.reduce((acc, tok) => acc + (hay.includes(tok) ? 1 : 0), 0);
+        const hay = `${q.questionText || ''} ${(q.options || []).join(' ')} ${(q.expectedKeywords || []).join(' ')}`.toLowerCase();
+        const rel = topicTokens.reduce((acc, tok) => {
+          if (hay.includes(tok)) return acc + 2;
+          if (tok.length >= 6 && hay.includes(tok.slice(0, 6))) return acc + 1;
+          return acc;
+        }, 0);
         return { q, rel, rnd: Math.random() };
       })
       .sort((a, b) => (b.rel - a.rel) || (a.rnd - b.rnd))
@@ -2267,7 +2271,7 @@ export function generateQuestionsFromDocument(documentText, topic, count = 10) {
     const focusSubject = techTerms.slice(0, 3).find(w => w.length >= 4) || cleanTopic;
     const secondaryTerm = techTerms.find(w => w !== focusSubject && w.length >= 4) || cleanTopic;
 
-    const eqMatch = keySentence.match(/([A-Za-z0-9_()+\-*/\s]{1,30})=\s*([^.,;]+)/);
+    const eqMatch = keySentence.match(/\b([A-Za-z][A-Za-z0-9_*/\-]{0,18}(?:\([A-Za-z0-9_,\s]+\))?)\s*=\s*([^.,;)\n]+)/);
     const causalMatch = keySentence.match(/^(.*?)\b(because|due to|causes|increases|decreases|reduces|prevents|enables|requires|determines|produces|occurs when|results in|leads to)\b\s+(.+?)[.!?]?$/i);
     const defMatch = keySentence.match(/^([A-Za-z0-9\s\-()/]{3,55}?)\s+(?:is defined as|refers to|represents|consists of|measures)\s+(.+?)[.!?]?$/i);
     const numMatch = keySentence.match(/(\d+(?:\.\d+)?)\s*(%|mV|V|kV|mA|A|uW|mW|W|kHz|MHz|GHz|Hz|ms|ns|s|MPa|kPa|dB|bits?|kbps|Mbps)/i);
@@ -2281,19 +2285,19 @@ export function generateQuestionsFromDocument(documentText, topic, count = 10) {
     if (eqMatch) {
       const lhs = eqMatch[1].trim();
       const rhs = eqMatch[2].trim();
-      questionText = `According to the reference equation for ${cleanTopic} (${lhs} = ${rhs}), what physical or quantitative dependency determines ${lhs}?`;
-      correctOption = `${lhs} evaluates directly as ${rhs} under the stated operating assumptions.`;
+      questionText = `According to the reference equation for ${cleanTopic} (${lhs} = ${rhs}), what quantitative dependency governs ${lhs}?`;
+      correctOption = `${lhs} is governed by ${rhs} under the stated physical conditions.`;
       distractors = [
-        `${lhs} remains invariant regardless of changes in the right-hand side terms (${rhs.slice(0, 45)}).`,
-        `${lhs} is strictly inversely proportional to the numerator factors in ${rhs.slice(0, 45)}.`,
-        `${lhs} equals zero whenever the non-constant terms in the governing equation are nonzero.`
+        `${lhs} remains invariant regardless of changes in the parameters entering ${rhs.slice(0, 45)}.`,
+        `${lhs} varies strictly inversely with every numerator quantity in ${rhs.slice(0, 45)}.`,
+        `${lhs} collapses identically to zero whenever nonzero terms appear in ${rhs.slice(0, 45)}.`
       ];
-      learningObjective = `Interpret the quantitative dependency defining ${lhs} in ${cleanTopic}.`;
+      learningObjective = `Interpret the quantitative equation defining ${lhs} in ${cleanTopic}.`;
       hints = [
         `Inspect the variables entering the governing equation ${lhs} = ${rhs}.`,
         `Check whether each term enters linearly, quadratically, or inversely in determining ${lhs}.`,
         `Compare the sign and scaling behavior implied by ${rhs}.`,
-        `Match the exact symbolic expression defining ${lhs} without inverting multiplicative factors.`
+        `Match the exact symbolic relationship defining ${lhs} without inverting multiplicative factors.`
       ];
     } else if (causalMatch && causalMatch[1].trim().length >= 8 && causalMatch[3].trim().length >= 10) {
       const antecedent = causalMatch[1].trim();

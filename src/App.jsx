@@ -276,8 +276,9 @@ export default function App() {
           })
         });
         const aiData = await res.json();
-        if (aiData?.success && Array.isArray(aiData.questions) && aiData.questions.length > 0) {
-          newQuestions = aiData.questions.map((q, idx) => ({ ...q, index: idx }));
+        const aiList = aiData?.data?.questions || aiData?.questions || [];
+        if (aiData?.success && Array.isArray(aiList) && aiList.length > 0) {
+          newQuestions = aiList.map((q, idx) => ({ ...q, index: idx }));
         }
       } catch (e) {
         // Ignore network failure and keep available validated items

@@ -77,11 +77,21 @@ function checkCrossDomainSpecificity(question = {}, context = {}) {
   };
 }
 
+function extractOptionText(opt) {
+  if (typeof opt === 'object' && opt !== null) {
+    return String(opt.text ?? opt.option ?? opt.label ?? opt.value ?? '').trim();
+  }
+  return String(opt || '').trim();
+}
+
 export class OutputValidator {
   /**
    * Validate question before it reaches the student
    */
   validate(question, context = {}) {
+    if (Array.isArray(question?.options)) {
+      question.options = question.options.map(extractOptionText);
+    }
     const checks = {
       schemaValid: false,
       antiLeakPassed: true,
@@ -223,6 +233,9 @@ export class OutputValidator {
 
         question.options.forEach((opt, idx) => {
           const oLower = String(opt).toLowerCase();
+          if (oLower.includes('[object object]') || oLower === 'undefined' || oLower === 'nan') {
+            checks.reasons.push(`Option ${idx + 1} contains invalid serialization artifact.`);
+          }
           if (oLower.includes('infinite power amplification') || oLower.includes('zero-loss infinite power')) {
             checks.reasons.push(`Option ${idx + 1} contains banned absurd claim: "infinite power amplification".`);
           }
@@ -321,7 +334,7 @@ export class OutputValidator {
     // Ensure all strings are safe and trimmed
     clone.questionText = String(clone.questionText || clone.text || '').trim();
     if (Array.isArray(clone.options)) {
-      clone.options = clone.options.map(opt => String(opt || '').trim());
+      clone.options = clone.options.map(extractOptionText);
     }
     if (Array.isArray(clone.hints)) {
       clone.hints = clone.hints.map(h => String(h || '').trim());

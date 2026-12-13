@@ -282,10 +282,11 @@ export default function CreateAssignmentPage({ currentUser, onNavigate }) {
           })
         });
         const aiData = await res.json();
-        if (!res.ok || !aiData.success || !Array.isArray(aiData.questions) || aiData.questions.length === 0) {
+        const aiList = aiData.data?.questions || aiData.questions || [];
+        if (!res.ok || !aiData.success || !Array.isArray(aiList) || aiList.length === 0) {
           throw new Error(aiData.message || pkg.message || `No validated questions generated for ${cleanSubj} -> ${cleanTop}.`);
         }
-        resolvedQuestions = aiData.questions;
+        resolvedQuestions = aiList;
       }
 
       const validationContext = {

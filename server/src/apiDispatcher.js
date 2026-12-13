@@ -672,8 +672,12 @@ Return STRICT JSON:
           if (parsed?.questions && Array.isArray(parsed.questions)) {
             for (const rawQ of parsed.questions) {
               if (validatedQuestions.length >= targetCount) break;
+              const normalizedRawOpts = Array.isArray(rawQ.options)
+                ? rawQ.options.map(o => (typeof o === 'object' && o !== null ? String(o.text ?? o.option ?? o.label ?? o.value ?? '').trim() : String(o || '').trim()))
+                : rawQ.options;
               const candidate = {
                 ...rawQ,
+                options: normalizedRawOpts,
                 id: `q_ai_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
                 subject: cleanSubject,
                 topic: cleanTopic,
@@ -784,22 +788,24 @@ Return STRICT JSON:
     }
 
     const insufficientDiversity = validatedQuestions.length < targetCount;
+    const finalQuestions = validatedQuestions.slice(0, targetCount);
     return {
       status: 200,
       body: {
-        success: validatedQuestions.length > 0,
-        provider: validatedQuestions.some(q => q.sourceType === 'ollama_single_validated') ? 'ollama_single_validated' : 'offline_ontology',
+        success: finalQuestions.length > 0,
+        provider: finalQuestions.some(q => q.sourceType === 'ollama_single_validated') ? 'ollama_single_validated' : 'offline_ontology',
         model: localModel,
         resolvedSubtopics,
         rejectedCount: rejectedGeneric.length,
         insufficientDiversity,
         ...(insufficientDiversity ? {
-          diversityNotice: validatedQuestions.length === 0
+          diversityNotice: finalQuestions.length === 0
             ? `Broad/ungrounded topic "${cleanTopic}" lacks enough distinct concepts. Provide syllabus subtopics or upload reference documents.`
-            : `Generated ${validatedQuestions.length} unique validated questions before exhausting non-repetitive subtopic concepts.`
+            : `Generated ${finalQuestions.length} unique validated questions before exhausting non-repetitive subtopic concepts.`
         } : {}),
+        questions: finalQuestions,
         data: {
-          questions: validatedQuestions.slice(0, targetCount)
+          questions: finalQuestions
         }
       }
     };
