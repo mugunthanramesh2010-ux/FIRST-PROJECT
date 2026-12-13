@@ -4989,29 +4989,47 @@ export function GenerateExplanation(question, answer, context) {
  * 11. TASK E: GenerateHint(question, answer, context, hintLevel, previousHints)
  * Generates progressive 4-tier hints specifically for the question.
  */
-export function GenerateHint(question, answer, context, hintLevel = 1, previousHints = []) {
+export function GenerateHint(question = {}, answer = '', context = {}, hintLevel = 1, previousHints = []) {
   const itemRef = question.verifiedReference || question.synthesizedItem;
-  if (itemRef?.hints) {
-    const hints = itemRef.hints;
-    const idx = Math.min(Math.max(0, hintLevel - 1), hints.length - 1);
-    return hints[idx];
+  const candidateHints = Array.isArray(itemRef?.hints) && itemRef.hints.length > 0
+    ? itemRef.hints
+    : (Array.isArray(question.hints) && question.hints.length > 0 ? question.hints : null);
+  if (candidateHints) {
+    const idx = Math.min(Math.max(0, hintLevel - 1), candidateHints.length - 1);
+    return candidateHints[idx];
   }
 
+  // Construct strictly question-specific hints from the active item's own target, rubric, equations, or keywords
   const resolved = resolveAcademicContext(context);
-  const cleanC = resolved.concept.replace(/\([^)]*\)/g, '').trim();
-  const cleanT = resolved.topic.trim();
+  const concept = question.concept || resolved.concept || '';
+  const formula = question.numericalDetails?.formula || question.assessmentTarget?.governingRelations?.[0] || '';
+  const rubricVals = question.rubric && typeof question.rubric === 'object'
+    ? Object.values(question.rubric).map(v => String(v || '').trim()).filter(Boolean)
+    : [];
+  const kw = Array.isArray(question.expectedKeywords) ? question.expectedKeywords.filter(Boolean).slice(0, 3) : [];
+  const qSnippet = String(question.questionText || question.text || '').replace(/\s+/g, ' ').slice(0, 95);
 
   switch (hintLevel) {
     case 1:
-      return `Review the fundamental scientific definition and operational context of ${cleanC} within ${cleanT}.`;
+      return `Targeted Recall (${concept}): Anchor your analysis on the key terms [${kw.join(', ') || concept}] tested in "${qSnippet}".`;
     case 2:
-      return `Examine the primary state variables and physical or mathematical relationships that dictate the response of ${cleanC}.`;
+      return formula
+        ? `Relevant Connection (${concept}): Connect the given inputs using the governing equation ${formula}.`
+        : rubricVals[0]
+          ? `Relevant Connection (${concept}): Connect the question conditions to ${rubricVals[0]}`
+          : `Relevant Connection (${concept}): Determine how changing ${kw[0] || concept} directly constrains ${kw[1] || resolved.topic}.`;
     case 3:
-      return `Consider how input variations propagate through the system and whether the response is directly or inversely related in ${cleanT}.`;
+      return rubricVals[1]
+        ? `Reasoning Direction (${concept}): Execute the analytical step — ${rubricVals[1]}`
+        : `Reasoning Direction (${concept}): Trace step-by-step how ${question.learningObjective || question.assessmentTarget?.learningObjective || qSnippet} resolves the unknown quantity.`;
     case 4:
-      return `Evaluate which option properly accounts for dynamic feedback and physical conservation principles for ${cleanC}.`;
+      return rubricVals[2]
+        ? `Near-Solution Guidance (${concept}): Final check — ${rubricVals[2]}`
+        : question.explanation
+          ? `Near-Solution Guidance (${concept}): Cross-check against the constraint: ${String(question.explanation).slice(0, 115)}`
+          : `Near-Solution Guidance (${concept}): Verify units, sign conventions, and boundary limits for ${formula || kw[0] || concept}.`;
     default:
-      return `Focus on the core physical or mathematical principles governing ${cleanC}.`;
+      return `Targeted Guidance (${concept}): Verify the analytical link between ${kw.join(' and ') || concept} in this problem.`;
   }
 }
 

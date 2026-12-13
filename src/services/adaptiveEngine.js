@@ -339,7 +339,7 @@ export class AdaptiveEngine {
       isCorrect,
       score,
       correctIndex: question.correctIndex,
-      explanation: question.hints?.level4 || 'Review the causal mechanism governing this choice.'
+      explanation: question.explanation || question.hints?.level4 || (Array.isArray(question.hints) ? question.hints[3] : '') || `Verify how ${question.concept || question.topic || 'this concept'} governs the selected option.`
     };
   }
 

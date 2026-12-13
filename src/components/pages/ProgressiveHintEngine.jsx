@@ -18,14 +18,17 @@ export default function ProgressiveHintEngine({
   // Ensure hints belong to this active question
   const isStructural = /buckling|euler|column|slender|strut|beam|structural|mechanics of materials|som/i.test(qText);
   const rawHints = Array.isArray(question?.hints) ? question.hints : [];
+  const conceptLabel = question?.concept || question?.topic || 'this concept';
+  const formulaLabel = question?.numericalDetails?.formula || question?.assessmentTarget?.governingRelations?.[0] || '';
+  const rubricVals = question?.rubric && typeof question.rubric === 'object'
+    ? Object.values(question.rubric).map(v => String(v || '').trim()).filter(Boolean)
+    : [];
 
-  const safeHints = rawHints.map((h, i) => {
-    if (typeof h !== 'string' || !h.trim()) {
-      return `Review foundational principles and governing relationships for this topic.`;
-    }
+  const safeHints = rawHints.map((h) => {
+    if (typeof h !== 'string' || !h.trim()) return '';
     // Cross-domain mismatch guard: Euler buckling formula must NEVER appear on non-structural questions
     if (!isStructural && /euler.*buckling|pcr\s*=/i.test(h)) {
-      return `Analyze the governing laws, definitions, and operational constraints for this concept.`;
+      return '';
     }
     return h.trim();
   });
@@ -33,27 +36,33 @@ export default function ProgressiveHintEngine({
   const hintTiers = [
     {
       level: 1,
-      title: 'Level 1: Concept Reminder',
-      description: safeHints[0] || 'Recall the foundational definition and operational boundary of this concept.',
-      note: 'Foundational concept reminder'
+      title: 'Level 1: Targeted Recall',
+      description: safeHints[0] || (question?.learningObjective
+        ? `Anchor on ${conceptLabel}: ${question.learningObjective}`
+        : `No pre-generated hint available for "${qText.slice(0, 65)}".`),
+      note: 'Targeted recall for active question'
     },
     {
       level: 2,
-      title: 'Level 2: Reasoning Clue',
-      description: safeHints[1] || 'Relate the input parameters or governing laws to equilibrium conditions.',
-      note: 'Directional principle guidance'
+      title: 'Level 2: Relevant Connection',
+      description: safeHints[1] || (formulaLabel
+        ? `Link parameters via ${formulaLabel}`
+        : (rubricVals[0] || `No secondary hint generated for ${conceptLabel}.`)),
+      note: 'Specific equation, stage, or principle connection'
     },
     {
       level: 3,
-      title: 'Level 3: Recall Support',
-      description: safeHints[2] || 'Examine how internal variables, units, or boundary conditions interact.',
-      note: 'Structural analytical guidance'
+      title: 'Level 3: Reasoning Direction',
+      description: safeHints[2] || rubricVals[1] || `Trace the intermediate step governing ${conceptLabel} in this question.`,
+      note: 'Analytical step guidance'
     },
     {
       level: 4,
-      title: 'Level 4: Stronger Guidance',
-      description: safeHints[3] || 'Synthesize the critical technical constraints to reach the solution.',
-      note: 'Final cognitive pathway'
+      title: 'Level 4: Near-Solution Guidance',
+      description: safeHints[3] || rubricVals[2] || (question?.explanation
+        ? `Verify your answer against: ${String(question.explanation).slice(0, 120)}`
+        : `Verify boundary conditions and constraints for ${conceptLabel}.`),
+      note: 'Final near-solution check'
     }
   ];
 

@@ -5,7 +5,8 @@ import { domainQuestionPlanner } from '../server/src/ai/domainQuestionPlanner.js
 import { dynamicKnowledgeBase } from '../server/src/ai/dynamicKnowledgeBase.js';
 import { documentProcessor } from '../server/src/ai/documentProcessor.js';
 import { referenceRetriever } from '../server/src/ai/referenceRetriever.js';
-import { outputValidator } from '../server/src/ai/outputValidator.js';
+import { outputValidator, checkHintSpecificityAndConsistency } from '../server/src/ai/outputValidator.js';
+import { hintGenerator, deriveQuestionSpecificHints } from '../server/src/ai/hintGenerator.js';
 import { KNOWLEDGE_STATES, resolveKnowledgeState } from '../server/src/ai/generationTrace.js';
 import { generateQuestionsFromDocument } from '../src/services/aiQuestionService.js';
 import { StudentMasteryModel, selectAdaptiveNextQuestion } from '../src/services/topicMasteryEngine.js';
@@ -207,6 +208,115 @@ async function runUniversalAcceptanceMatrix() {
       nextForStrong.adaptiveReason,
       'Different student mastery outcomes must yield distinct adaptive trajectories within the assigned topic'
     );
+
+    // ------------------------------------------------------------------------
+    // 5. Mandatory 15-Field Blueprint + Genericity & Hint Consistency Rejections
+    // ------------------------------------------------------------------------
+    const bpTarget = await domainQuestionPlanner.buildAssessmentTarget({
+      subject: 'Computer Science',
+      topic: 'Dijkstra Shortest Path',
+      concept: 'Min-Heap Relaxation Invariant',
+      difficulty: 'Intermediate',
+      questionFormat: 'mcq',
+      useOllamaDiscovery: false
+    });
+    const bp = bpTarget.blueprint;
+    assert.ok(bp && bp.domain && bp.actualConcept && bp.conceptDefinition && bp.assessmentTarget && bp.specificSkillBeingTested && bp.reasoningRequired && bp.expectedEvidenceInAnswer && bp.cognitiveLevel, '15-field concept-first blueprint must be complete');
+
+    // Negative: generic overview/features/architecture/limitations topic-substitution questions
+    const genericStems = [
+      'Explain the fundamental principles of Dijkstra Shortest Path.',
+      'Discuss the important features and applications of Quantum Sensors.',
+      'Explain the architecture and challenges of Blockchain.',
+      'How does this system work?'
+    ];
+    for (const gStem of genericStems) {
+      const negRes = outputValidator.validate({
+        subject: 'Computer Science',
+        topic: 'Dijkstra Shortest Path',
+        concept: 'Min-Heap Relaxation',
+        type: 'text',
+        questionText: gStem,
+        hints: ['Review Dijkstra relaxation rule for edge weight u->v.', 'Compare dist[u] + w(u,v) < dist[v].', 'Update priority queue decrease-key step.', 'Confirm non-negative edge invariant holds.'],
+        expectedKeywords: ['relaxation', 'priority queue']
+      }, { subject: 'Computer Science', topic: 'Dijkstra Shortest Path', strictConsistency: true });
+      assert.equal(negRes.isValid, false, `Must reject generic stem: "${gStem}"`);
+    }
+
+    // Negative: generic hint sequence & repeated identical hints & wrong MCQ correctIndex
+    const badHintsCheck = checkHintSpecificityAndConsistency({
+      questionText: 'For a 6-input LUT (LUT6), how many SRAM configuration bits store its 6-variable truth table?',
+      concept: 'LUT6 Truth Table Capacity',
+      hints: [
+        'Recall the formula for calculating truth table rows.',
+        'Consider the number of variables in the function.',
+        'Think about the relationship between inputs and rows.',
+        'Check the options carefully.'
+      ],
+      expectedKeywords: ['lut6', 'sram', 'truth table', '64']
+    }, { subject: 'FPGA', topic: 'LUT Architecture' }, { strict: true });
+    assert.equal(badHintsCheck.passed, false, 'Must reject generic hint templates');
+
+    const repetitiveHintsCheck = checkHintSpecificityAndConsistency({
+      questionText: 'What distinguishes a tendon viscoelastic hysteresis plateau at high strain?',
+      concept: 'Viscoelastic Hysteresis',
+      hints: [
+        'The plateau region characterizes elastic strain energy dissipation in tendon fibers.',
+        'The plateau region characterizes elastic strain energy dissipation in tendon fibers.',
+        'The plateau region characterizes elastic strain energy dissipation in collagen.',
+        'The plateau region characterizes viscoelastic energy loss in collagen.'
+      ],
+      expectedKeywords: ['tendon', 'viscoelastic', 'hysteresis']
+    }, { subject: 'Biomechanics', topic: 'Tendon Hysteresis' }, { strict: true });
+    assert.equal(repetitiveHintsCheck.passed, false, 'Must reject near-identical repeated hints');
+
+    const mcqMismatch = outputValidator.validate({
+      subject: 'FPGA',
+      topic: 'LUT Architecture',
+      concept: 'LUT6 Truth Table Capacity',
+      type: 'mcq',
+      questionText: 'For a 6-input LUT (LUT6), how many 1-bit SRAM cells store its arbitrary Boolean truth table?',
+      options: ['2^6 = 64 bits', '2^7 = 128 bits', '2^8 = 256 bits', '2^9 = 512 bits'],
+      correctIndex: 1,
+      modelAnswer: '2^6 = 64 bits',
+      hints: [
+        'Targeted Recall (LUT6): A k-input LUT implements an arbitrary k-variable Boolean truth table in SRAM.',
+        'Relevant Connection (LUT6): Each of the 2^k input combinations requires one stored output bit.',
+        'Reasoning Direction (LUT6): Substitute k = 6 input lines into the capacity expression 2^k.',
+        'Near-Solution Guidance (LUT6): Compute the power of two for six inputs without doubling.'
+      ],
+      expectedKeywords: ['lut6', 'sram', 'truth table', 'boolean']
+    }, { subject: 'FPGA', topic: 'LUT Architecture', strictConsistency: true });
+    assert.equal(mcqMismatch.isValid, false, 'Must reject MCQ where modelAnswer contradicts options[correctIndex]');
+
+    // ------------------------------------------------------------------------
+    // 6. Question-Specific Progressive Hint Derivation & Student Error Adaptation
+    // ------------------------------------------------------------------------
+    const sampleCsQuestion = {
+      subject: 'Computer Science',
+      topic: 'Dijkstra Shortest Path',
+      concept: 'Priority Queue Edge Relaxation',
+      type: 'mcq',
+      questionText: 'During edge relaxation from u (dist[u]=4) to v (dist[v]=9) with weight w(u,v)=3, what updated distance dist[v] enters the min-heap?',
+      options: ['7', '12', '9', '3'],
+      correctIndex: 0,
+      modelAnswer: '7',
+      expectedKeywords: ['relaxation', 'dist[u]', 'w(u,v)', 'min-heap'],
+      rubric: {
+        step1: 'Compute candidate path weight dist[u] + w(u,v) = 4 + 3',
+        step2: 'Compare candidate sum against existing dist[v] = 9',
+        step3: 'Perform decrease-key on v when candidate path improves upper bound'
+      }
+    };
+    const synthesizedHints = deriveQuestionSpecificHints(sampleCsQuestion, { assessmentTarget: bpTarget.assessmentTarget });
+    assert.equal(synthesizedHints.length, 4, 'Synthesized hints must supply 4 progressive levels');
+    const hintPass = checkHintSpecificityAndConsistency({ ...sampleCsQuestion, hints: synthesizedHints }, { subject: 'Computer Science', topic: 'Dijkstra Shortest Path' }, { strict: true });
+    assert.equal(hintPass.passed, true, `Derived hints must pass strict specificity validator: ${JSON.stringify(hintPass.reasons)}`);
+
+    const hRes1 = hintGenerator.getNextHint(sampleCsQuestion, 0, { errorCategory: 'calculation' });
+    assert.equal(hRes1.level, 1);
+    assert.ok(hRes1.hintText.length >= 20 && !/Recall the basic|Think about the fundamental/i.test(hRes1.hintText));
+    assert.ok(hRes1.targetedGuidance && hRes1.targetedGuidance.includes('Priority Queue Edge Relaxation'));
 
     console.log('ALL Section 8 & 10 Universal Subject-Topic Acceptance Matrix Tests PASSED!');
   } finally {

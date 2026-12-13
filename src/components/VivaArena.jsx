@@ -410,18 +410,40 @@ export default function VivaArena({
     }
   };
 
-  const topic = topicModel?.title || 'MOSFET';
-  const allHints = [
-    { id: 'level1', label: 'Level 1 Hint', text: `Consider the fundamental definition and governing physical boundaries of ${topic}. (Direct answer withheld).` },
-    { id: 'level2', label: 'Level 2 Hint', text: `Examine the operational relationship between inputs, internal states, and conductive thresholds.` },
-    { id: 'level3', label: 'Level 3 Hint', text: `Recall how carrier density and electrostatics change across equilibrium vs non-equilibrium states.` },
-    { id: 'level4', label: 'Level 4 Hint', text: `Synthesize the causal chain: bias application -> band bending -> carrier inversion -> channel conduction.` },
-    { id: 'conceptMap', label: 'Concept Map Hint', text: `Node Link: [Gate Oxide Capacitance] ───> [Surface Potential ψs] ───> [Inversion Charge Qi] ───> [Drain Current Id].` },
-    { id: 'visual', label: 'Visual Hint', text: `Visualize energy band bending: Conduction band Ec dips below Fermi level Ef at the Si/SiO2 interface, creating a triangular potential well.` },
-    { id: 'analogy', label: 'Analogy Hint', text: `Think of a sluice gate in a canal: No water flows until the gate clears the water level (Threshold Voltage Vth), after which flow is proportional to gate opening.` },
-    { id: 'realWorld', label: 'Real World Hint', text: `Used in laptop CPU power delivery (VRMs): High switching speeds minimize thermal conduction loss during phase conversions.` },
-    { id: 'research', label: 'Research Hint', text: `Key ITRS scaling limit: Subthreshold swing is thermodynamically limited to 60 mV/decade at 300K, motivating Negative Capacitance FETs (NCFETs).` }
-  ];
+  const topic = activeQuestion?.topic || topicModel?.title || '';
+  const activeConcept = activeQuestion?.concept || topic;
+  const qSpecificHints = Array.isArray(activeQuestion?.hints)
+    ? activeQuestion.hints.map(h => String(h || '').trim()).filter(Boolean)
+    : [];
+  const allHints = qSpecificHints.length > 0
+    ? [
+        { id: 'level1', label: 'Level 1: Targeted Recall', text: qSpecificHints[0] },
+        qSpecificHints[1] && { id: 'level2', label: 'Level 2: Relevant Connection', text: qSpecificHints[1] },
+        qSpecificHints[2] && { id: 'level3', label: 'Level 3: Reasoning Direction', text: qSpecificHints[2] },
+        qSpecificHints[3] && { id: 'level4', label: 'Level 4: Near-Solution Guidance', text: qSpecificHints[3] },
+        activeQuestion?.learningObjective && {
+          id: 'objective',
+          label: 'Assessment Target',
+          text: `Target Objective (${activeConcept}): ${activeQuestion.learningObjective}`
+        },
+        activeQuestion?.rubric?.expectedAnswerSummary && {
+          id: 'rubric',
+          label: 'Expected Reasoning Evidence',
+          text: String(activeQuestion.rubric.expectedAnswerSummary).slice(0, 180)
+        }
+      ].filter(Boolean)
+    : [
+        activeQuestion?.learningObjective && {
+          id: 'level1',
+          label: 'Assessment Target Clue',
+          text: `Focus strictly on ${activeConcept || topic}: ${activeQuestion.learningObjective}`
+        },
+        activeQuestion?.rubric?.fullCredit && {
+          id: 'level2',
+          label: 'Evaluation Constraint',
+          text: activeQuestion.rubric.fullCredit
+        }
+      ].filter(Boolean);
 
   // Adaptive Multi-Level Hint Unlocker (Shows ONE hint at a time with sequential next/prev navigation)
   const handleRequestSpecificHint = (hintIdentifier) => {

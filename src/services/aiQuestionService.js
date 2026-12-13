@@ -244,13 +244,31 @@ export function validateQuestionPackage(pkg, topic = '') {
       .filter(Boolean);
   }
 
-  if (validatedHints.length === 0) {
-    validatedHints = [
-      `Recall the fundamental definition and operational boundary of ${topic || 'the topic'}.`,
-      `Consider the primary governing laws, equations, or state transitions involved.`,
-      `Examine how boundary conditions or applied inputs influence equilibrium.`,
-      `Synthesize the critical trade-offs, units, or failure limits for ${topic || 'the concept'}.`
+  // Build strictly question-specific fallback hints ONLY from real question evidence (never generic filler!)
+  const deriveCluesFromPkg = (item) => {
+    const qFocus = String(item.questionText || item.text || '').replace(/\s+/g, ' ').slice(0, 95);
+    const conceptLabel = String(item.concept || item.topic || topic || '').trim();
+    const formula = item.numericalDetails?.formula || item.mathBlock || '';
+    const kw = Array.isArray(item.expectedKeywords) ? item.expectedKeywords.filter(Boolean).slice(0, 3) : [];
+    const rubricVals = item.rubric && typeof item.rubric === 'object'
+      ? Object.values(item.rubric).map(v => String(v || '').trim()).filter(Boolean)
+      : [];
+    const expStr = String(item.explanation || item.modelAnswer || '').trim();
+
+    return [
+      `Targeted Recall (${conceptLabel}): Identify the specific physical/logical quantities (${kw.join(', ') || conceptLabel}) involved in "${qFocus}".`,
+      formula
+        ? `Relevant Connection (${conceptLabel}): Relate the given quantities via ${formula}.`
+        : (rubricVals[0] || `Relevant Connection (${conceptLabel}): Relate ${kw[0] || conceptLabel} directly to ${item.learningObjective || conceptLabel}.`),
+      rubricVals[1] || `Reasoning Direction (${conceptLabel}): Trace how the stated input condition shifts the state or output of ${conceptLabel}.`,
+      rubricVals[2] || (expStr.length >= 20
+        ? `Near-Solution Guidance (${conceptLabel}): Cross-check the constraint: ${expStr.slice(0, 110)}`
+        : `Near-Solution Guidance (${conceptLabel}): Verify exact boundary values, units, or domain constraints for ${formula || kw[0] || conceptLabel}.`)
     ];
+  };
+
+  if (validatedHints.length === 0) {
+    errors.push('Question is missing progressive question-specific hints.');
   }
 
   // Anti-leakage & Cross-topic quarantine:
@@ -259,19 +277,14 @@ export function validateQuestionPackage(pkg, topic = '') {
   const hasEulerBucklingHint = validatedHints.some(h => /euler.*buckling|pcr\s*=/i.test(h));
   if (hasEulerBucklingHint && !isStructuralTopic) {
     errors.push('Cross-domain mismatch: Euler buckling formula attached to non-structural question');
-    // Replace contaminated hints with topic-relevant clues
-    validatedHints = [
-      `Focus on the foundational theoretical principles of ${topic || 'General Engineering'}.`,
-      `Consider the governing equations and physical/mathematical relationships.`,
-      `Analyze the operational constraints and boundary behaviors.`,
-      `Synthesize how parameter variation alters the equilibrium condition.`
-    ];
+    validatedHints = deriveCluesFromPkg(pkg);
   }
 
-  while (validatedHints.length < 4) {
-    if (validatedHints.length === 1) validatedHints.push('Analyze governing equations and parameter dependencies.');
-    else if (validatedHints.length === 2) validatedHints.push('Evaluate operational boundary limits and edge conditions.');
-    else validatedHints.push('Synthesize system response under stress or variation.');
+  if (validatedHints.length > 0 && validatedHints.length < 4) {
+    const derived = deriveCluesFromPkg(pkg);
+    while (validatedHints.length < 4) {
+      validatedHints.push(derived[validatedHints.length]);
+    }
   }
 
   const sanitized = {

@@ -1300,14 +1300,22 @@ export function selectAdaptiveNextQuestion({
 // 5. ADAPTIVE HINT GENERATOR TARGETING SPECIFIC MISCONCEPTIONS (PHASE 9)
 // ============================================================================
 
-export function generateAdaptiveHint(questionPackage, hintLevel = 1, diagnosedMisconceptions = []) {
-  const hints = questionPackage.hints || [];
-  const baseHint = hints[hintLevel - 1] || 'Review the core operational equations and boundary definitions.';
+export function generateAdaptiveHint(questionPackage = {}, hintLevel = 1, diagnosedMisconceptions = []) {
+  const hints = Array.isArray(questionPackage.hints) ? questionPackage.hints : [];
+  const concept = questionPackage.concept || questionPackage.topic || 'the active concept';
+  const rubricText = questionPackage.rubric && typeof questionPackage.rubric === 'object'
+    ? Object.values(questionPackage.rubric).filter(Boolean)[hintLevel - 1]
+    : null;
+  const baseHint = hints[hintLevel - 1]
+    || rubricText
+    || (questionPackage.learningObjective
+      ? `Target (${concept}): ${questionPackage.learningObjective}`
+      : '');
 
   // If student has an active diagnosed misconception, customize Hint 1 & 2 to specifically correct it
   if (diagnosedMisconceptions.length > 0 && hintLevel <= 2) {
     const activeM = diagnosedMisconceptions[diagnosedMisconceptions.length - 1];
-    return `[Targeted Guidance]: Be cautious not to assume that ${activeM.description || 'parameters vary without boundary'}. ${baseHint}`;
+    return `[Targeted Guidance]: Be cautious not to assume ${activeM.description || 'unconstrained parameter scaling'}. ${baseHint}`;
   }
 
   return baseHint;

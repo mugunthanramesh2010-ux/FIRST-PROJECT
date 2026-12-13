@@ -6,13 +6,13 @@
 import { accountService } from './services/accounts.js';
 import { sessionService } from './services/sessions.js';
 import { modelRegistry, SINGLE_ACTIVE_MODEL } from './ai/modelRegistry.js';
-import { outputValidator } from './ai/outputValidator.js';
+import { outputValidator, checkHintSpecificityAndConsistency } from './ai/outputValidator.js';
 import { duplicateDetector } from './ai/duplicateDetector.js';
 import { modelHealth } from './ai/modelHealth.js';
 import { contextBuilder } from './ai/contextBuilder.js';
 import { questionGenerator } from './ai/questionGenerator.js';
 import { answerAnalyser } from './ai/answerAnalyser.js';
-import { hintGenerator } from './ai/hintGenerator.js';
+import { hintGenerator, deriveQuestionSpecificHints } from './ai/hintGenerator.js';
 import { difficultyEngine } from './ai/difficultyEngine.js';
 import { masteryEngine } from './ai/masteryEngine.js';
 import { documentProcessor } from './ai/documentProcessor.js';
@@ -623,18 +623,28 @@ export async function handleApiRequest(pathname, method, body, headers = {}) {
 
         const prompt = `You are a distinguished university oral viva examiner in "${cleanSubject}" on topic "${cleanTopic}"${targetConcept !== cleanTopic ? ` (focus concept: "${targetConcept}")` : ''}.
 DOMAIN REASONING PROFILE (${roundTargetPlan.domainStructure?.domain || cleanSubject}): ${(roundTargetPlan.domainStructure?.dimensions || []).join(', ')}
-ASSESSMENT TARGET:
-- Concept: ${roundTarget.concept}
+CONCEPT-FIRST ASSESSMENT BLUEPRINT (MANDATORY):
+- Domain / Subject: ${roundTarget.domain || cleanSubject} -> ${cleanSubject}
+- Topic / Subtopic: ${cleanTopic} -> ${roundTargetPlan.subtopic || roundTarget.concept}
+- Actual Concept: ${roundTarget.actualConcept || roundTarget.concept}
+- Concept Definition: ${roundTarget.conceptDefinition || ''}
 - Learning Objective: ${roundTarget.learningObjective}
-- Required Reasoning Operation: ${roundTarget.reasoningOperation}
-- Required Domain Knowledge: ${(roundTarget.requiredKnowledge || []).slice(0, 4).join(' | ')}
+- Assessment Target: ${roundTarget.assessmentTarget || roundTarget.learningObjective}
+- Specific Skill Tested: ${roundTarget.specificSkillBeingTested || roundTarget.reasoningOperation}
+- Required Reasoning: ${roundTarget.reasoningRequired || (roundTarget.requiredKnowledge || []).slice(0, 4).join(' | ')}
 - Governing Relations / Equations: ${(roundTarget.governingRelations || []).slice(0, 3).join(' ; ')}
+- Expected Answer Evidence: ${roundTarget.expectedEvidenceInAnswer || ''}
 ${roundSubtopicHint ? `SYLLABUS SUBTOPICS TO ASSESS ACROSS DISTINCT CONCEPTS: ${roundSubtopicHint}\n` : ''}${kbEvidence ? `AUTHORITATIVE REFERENCE PASSAGES (MUST GROUND IN THESE):\n${kbEvidence.slice(0, 1200)}\n` : ''}${alreadyAsked.length > 0 ? `DO NOT REPEAT THESE PREVIOUS QUESTIONS OR SAME CALCULATION TASKS:\n${alreadyAsked.slice(-5).map(p => `- ${p.questionText}`).join('\n')}\n` : ''}
 Generate ${batchSize} distinct, concrete academic viva questions strictly grounded in "${cleanSubject} -> ${cleanTopic}".
 MANDATORY RULES:
-1. NEVER write broad generic questions like "Explain the core mechanism of ${cleanTopic}", "What are the fundamental principles of ${cleanTopic}?", or "Describe the governing principles of ${cleanTopic}".
-2. Every question must assess ONE concrete technical task (e.g., parameter calculation, phase/constellation/waveform interpretation, operating-region classification, method comparison, fault diagnosis, derivation) on a DIFFERENT concept/subtopic.
-3. For MCQs: 4 technically plausible options grounded in the exact problem, valid correctIndex, 4 progressive non-leaking hints, explicit subtopic and learningObjective.
+1. NEVER write broad topic-substitution questions ("Explain the fundamental principles / core mechanism / architecture / features / applications / advantages and disadvantages / working of ${cleanTopic}").
+2. Every question must assess ONE concrete technical task (parameter calculation, phase/constellation/waveform interpretation, operating-region classification, method comparison, fault diagnosis, derivation, execution trace, case application) anchored in ${roundTarget.actualConcept || roundTarget.concept}.
+3. For MCQs: 4 technically plausible options grounded in the exact problem, modelAnswer MUST match options[correctIndex] cleanly (0-indexed!).
+4. Hints MUST contain 4 progressive QUESTION-SPECIFIC clues referencing the exact formula, entity, condition, or step in THAT question (NEVER write "Recall the basic formula", "Consider the variables", "Review the concepts", "Check the options carefully", or repeat sentences):
+   - Hint 1 (Targeted Recall): Cite the exact definition, structure, law, or input in this question.
+   - Hint 2 (Relevant Connection): Cite the exact governing equation, causal relationship, or rule linking the inputs.
+   - Hint 3 (Reasoning Direction): Walk through the intermediate analytical step without revealing the answer.
+   - Hint 4 (Near-Solution Guidance): Point to the deciding numerical/logical check while withholding the verbatim answer option.
 Return STRICT JSON:
 {
   "topic": "${cleanTopic}",
@@ -648,9 +658,14 @@ Return STRICT JSON:
       "type": "mcq",
       "options": ["Option A", "Option B", "Option C", "Option D"],
       "correctIndex": 0,
-      "bloomLevel": "Understanding",
-      "hints": ["Hint 1", "Hint 2", "Hint 3", "Hint 4"],
-      "modelAnswer": "Technical answer",
+      "bloomLevel": "Apply",
+      "hints": [
+        "Targeted Recall referencing specific entity/law in this question",
+        "Relevant Connection citing the exact equation or rule linking inputs",
+        "Reasoning Direction detailing the intermediate step",
+        "Near-Solution Guidance checking final constraint without copying the answer"
+      ],
+      "modelAnswer": "Exact option text matching options[correctIndex] plus concise verification",
       "expectedKeywords": ["keyword1", "keyword2", "keyword3"]
     }
   ]
@@ -668,7 +683,7 @@ Return STRICT JSON:
             options: {
               temperature: 0.35,
               num_ctx: 2048,
-              num_predict: 950,
+              num_predict: 1100,
               top_p: 0.9
             }
           })
@@ -692,20 +707,49 @@ Return STRICT JSON:
                 topic: cleanTopic,
                 subtopic: rawQ.subtopic || resolvedSubtopics[validatedQuestions.length % Math.max(1, resolvedSubtopics.length)] || cleanTopic,
                 concept: rawQ.concept || targetConcept,
+                assessmentTarget: roundTargetPlan.assessmentTarget,
                 sourceType: 'ollama_single_validated'
               };
+              // Reconcile unambiguous MCQ modelAnswer <-> option index slip from compact local models
+              if (candidate.type === 'mcq' && Array.isArray(candidate.options) && candidate.options.length === 4 && candidate.modelAnswer) {
+                const mNorm = String(candidate.modelAnswer).trim().toLowerCase();
+                const currentOpt = String(candidate.options[candidate.correctIndex] || '').trim().toLowerCase();
+                if (currentOpt && mNorm !== currentOpt) {
+                  const uniqueMatch = candidate.options
+                    .map((o, idx) => ({ idx, oNorm: String(o || '').trim().toLowerCase() }))
+                    .filter(x => x.oNorm && (mNorm === x.oNorm || (x.oNorm.length >= 2 && mNorm.startsWith(x.oNorm))));
+                  if (uniqueMatch.length === 1) {
+                    candidate.correctIndex = uniqueMatch[0].idx;
+                  }
+                }
+              }
               const crossCheck = dynamicKnowledgeBase.checkCrossSubjectMismatch(
                 cleanSubject,
                 cleanTopic,
                 `${candidate.questionText || ''} ${(candidate.options || []).join(' ')}`
               );
               if (crossCheck.contaminated) continue;
+
+              // Upgrade raw LLM generic/incomplete hints to question-specific clues BEFORE strict validation
+              const rawHintCheck = checkHintSpecificityAndConsistency(candidate, {
+                subject: cleanSubject,
+                topic: cleanTopic,
+                assessmentTarget: roundTargetPlan.assessmentTarget
+              }, { strict: true });
+              if (!rawHintCheck.passed) {
+                candidate.hints = deriveQuestionSpecificHints(candidate, {
+                  assessmentTarget: roundTargetPlan.assessmentTarget,
+                  actualConcept: candidate.concept
+                });
+              }
+
               const val = outputValidator.validate(candidate, {
                 subject: cleanSubject,
                 topic: cleanTopic,
                 subtopics: resolvedSubtopics,
                 knowledgeKeywords: kbKeywords,
                 assessmentTarget: roundTargetPlan.assessmentTarget,
+                strictConsistency: true,
                 previouslyAskedQuestions: [...priorSeed, ...validatedQuestions]
               });
               if (!val.isValid) {
@@ -779,11 +823,24 @@ Return STRICT JSON:
             `${normalizedDq.questionText || ''} ${(normalizedDq.options || []).join(' ')}`
           );
           if (crossCheck.contaminated) continue;
+          const rawFallbackHints = checkHintSpecificityAndConsistency(normalizedDq, {
+            subject: cleanSubject,
+            topic: cleanTopic,
+            assessmentTarget: roundPlanBase.assessmentTarget
+          }, { strict: true });
+          if (!rawFallbackHints.passed) {
+            normalizedDq.hints = deriveQuestionSpecificHints(normalizedDq, {
+              assessmentTarget: roundPlanBase.assessmentTarget,
+              actualConcept: normalizedDq.concept || cleanTopic
+            });
+          }
           const val = outputValidator.validate(normalizedDq, {
             subject: cleanSubject,
             topic: cleanTopic,
             subtopics: resolvedSubtopics,
             knowledgeKeywords: kbKeywords,
+            assessmentTarget: roundPlanBase.assessmentTarget,
+            strictConsistency: true,
             previouslyAskedQuestions: [...priorSeed, ...validatedQuestions]
           });
           if (!val.isValid) continue;

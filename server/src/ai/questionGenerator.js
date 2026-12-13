@@ -13,6 +13,8 @@ import { duplicateDetector } from './duplicateDetector.js';
 import { dynamicKnowledgeBase } from './dynamicKnowledgeBase.js';
 import { domainQuestionPlanner } from './domainQuestionPlanner.js';
 import { generationTrace, resolveKnowledgeState, provenanceDescription } from './generationTrace.js';
+import { checkHintSpecificityAndConsistency } from './outputValidator.js';
+import { deriveQuestionSpecificHints } from './hintGenerator.js';
 
 export class QuestionGenerator {
   /**
@@ -117,11 +119,11 @@ Support multimodal blocks if appropriate:
 - If circuit/diagram/graph: describe the SVG or visual parameters clearly.
 - If code: provide an algorithm snippet to trace or debug.
 
-Provide 4 progressive hints:
-- Hint 1: Conceptual clue
-- Hint 2: Governing principle or equation clue
-- Hint 3: Methodological step clue
-- Hint 4: Specific technical insight (NEVER leak the full solution!)
+Provide 4 question-specific progressive hints grounded in the exact problem parameters above (NEVER write generic phrases like "Recall the basic principles", "Remember the relevant formula", "Think about the relationship", "Check the options carefully", or repeat the same phrase):
+- Hint 1 (Targeted Recall): Cite the exact entity, phenomenon, law, or input condition in the question.
+- Hint 2 (Relevant Connection): Specify the governing equation, boundary relation, or causal link tying the inputs together.
+- Hint 3 (Reasoning Direction): Give the concrete intermediate analytical step needed to compute or diagnose the answer.
+- Hint 4 (Near-Solution Guidance): Point directly to the deciding constraint or value check without copying the verbatim final answer.
 
 Return STRICT JSON:
 {
@@ -139,10 +141,10 @@ Return STRICT JSON:
     "step3": "Derive final expression with units"
   },
   "hints": [
-    "Hint 1: Conceptual clue",
-    "Hint 2: Formula clue",
-    "Hint 3: Method clue",
-    "Hint 4: Insight clue"
+    "Targeted Recall: ...",
+    "Relevant Connection: ...",
+    "Reasoning Direction: ...",
+    "Near-Solution Guidance: ..."
   ],
   "expectedKeywords": ["keyword1", "keyword2", "keyword3"]
 }`;
@@ -175,11 +177,18 @@ Return STRICT JSON:
         qData.provenanceLabel = provenanceDescription(qData.knowledgeState);
         qData.telemetry = res.telemetry;
 
+        // If raw LLM hints are generic, short, incomplete, or repetitive, derive progressive question-specific hints
+        const rawHintCheck = checkHintSpecificityAndConsistency(qData, { ...enrichedContext, assessmentTarget: plannedTarget }, { strict: true });
+        if (!rawHintCheck.passed) {
+          qData.hints = deriveQuestionSpecificHints(qData, { assessmentTarget: plannedTarget, actualConcept: qData.concept });
+        }
+
         const validation = outputValidator.validate(qData, {
           ...enrichedContext,
           assessmentTarget: plannedTarget,
           subtopics: subtopicList,
-          knowledgeKeywords: kbData?.knowledgeDimensions?.technicalTerminology || []
+          knowledgeKeywords: kbData?.knowledgeDimensions?.technicalTerminology || [],
+          strictConsistency: true
         });
         if (validation.isValid) {
           duplicateDetector.recordFingerprint(validation.sanitizedQuestion, context);

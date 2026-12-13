@@ -39,7 +39,9 @@ function checkCrossDomainSpecificity(question = {}, context = {}) {
     masked = masked.replace(new RegExp(`\\b${escaped}\\b`, 'gi'), '<TOPIC>');
   });
 
-  const genericMaskedRegex = /^(?:what|which|explain|describe|outline|state|discuss|how|why)\s+(?:is|are|does|do)?\s*(?:the\s+)?(?:fundamental|core|basic|primary|main|key|essential|general|underlying|governing|operational)\s+(?:role|purpose|significance|importance|principle|principles|mechanism|mechanisms|framework|functioning|function|behavior|concept|theory|basis)\s+(?:of\s+)?<TOPIC>(?:\s+(?:in|for|within)\s+(?:this\s+)?(?:subject|topic|domain|discipline|engineering|science|systems?|applications?|practice))?[?.!]?$/i;
+  const genericMaskedRegex = /^(?:what|which|explain|describe|outline|state|discuss|how|why)\s+(?:is|are|does|do)?\s*(?:the\s+|various\s+|different\s+|major\s+|important\s+|key\s+)?(?:fundamental|core|basic|primary|main|key|essential|general|underlying|governing|operational|important|various|major)?\s*(?:role|purpose|significance|importance|principle|principles|mechanism|mechanisms|framework|functioning|function|behavior|behaviour|concept|concepts|theory|basis|features|applications|advantages(?:\s+and\s+disadvantages)?|limitations|challenges|methods|architecture|components|system\s+work(?:ing)?)\s*(?:of\s+|involved\s*(?:in\s+)?)?<TOPIC>(?:\s+(?:in|for|within)\s+(?:this\s+)?(?:subject|topic|domain|discipline|engineering|science|systems?|applications?|practice))?[?.!]?$/i;
+
+  const semanticGenericStemRegex = /^(?:explain|discuss|describe|outline|list|state|summarize)\s+(?:the\s+)?(?:important\s+|fundamental\s+|core\s+|basic\s+|major\s+|key\s+|various\s+|different\s+|primary\s+)?(?:principles?|features?|applications?|advantages(?:\s+and\s+disadvantages)?|limitations?|challenges?|architecture|major\s+components?|methods?|working|mechanism|significance|role)\b(?:\s+(?:of|in|involved))?\b/i;
 
   const labelTokens = new Set(
     `${subject} ${topic}`
@@ -63,8 +65,11 @@ function checkCrossDomainSpecificity(question = {}, context = {}) {
     Boolean(question.mathBlock) ||
     Boolean(question.diagramSvg);
 
+  const shortGenericShell = semanticGenericStemRegex.test(masked.trim()) && !hasSymbolicOrQuantitativeContent && nonGenericTokens.length < 4;
+
   const isInterchangeableShell =
     genericMaskedRegex.test(masked) ||
+    shortGenericShell ||
     (!hasSymbolicOrQuantitativeContent && nonGenericTokens.length < 2 && rawTokens.length <= 22);
 
   return {
@@ -72,8 +77,138 @@ function checkCrossDomainSpecificity(question = {}, context = {}) {
     specificityTokens: nonGenericTokens.slice(0, 8),
     hasSymbolicOrQuantitativeContent,
     reason: isInterchangeableShell
-      ? 'Specificity Gate: Question uses a domain-agnostic shell that remains virtually unchanged if the subject/topic name is swapped.'
+      ? 'Specificity Gate: Question uses a domain-agnostic shell or broad topic-substitution pattern that lacks a concrete concept/assessment target.'
       : null
+  };
+}
+
+const BANNED_GENERIC_HINT_PATTERNS = [
+  /think about the fundamental concept/i,
+  /recall the (?:basic|fundamental) (?:principles|concepts|definition)/i,
+  /consider the (?:important|key) factors/i,
+  /think about the working mechanism/i,
+  /remember the relevant formula/i,
+  /analyze the topic carefully/i,
+  /consider the applications/i,
+  /start with the definition/i,
+  /break the problem into smaller parts/i,
+  /review the basic concepts/i,
+  /review the core operational/i,
+  /review the fundamental scientific definition/i,
+  /examine the primary state variables and physical or mathematical/i,
+  /consider how input variations propagate/i,
+  /analyze governing equations and parameter dependencies/i,
+  /evaluate operational boundary limits and edge conditions/i,
+  /synthesize system response under stress or variation/i,
+  /check the options carefully/i,
+  /think about the relationship between/i,
+  /consider the fundamental definition and operational/i,
+  /relate the input parameters or governing laws/i,
+  /analyze the governing laws, definitions, and operational constraints/i,
+  /^hint\s*\d*\s*:?\s*(?:conceptual|formula|method|insight)\s*clue$/i
+];
+
+function hintTokenSet(text = '') {
+  return new Set(
+    String(text || '')
+      .toLowerCase()
+      .split(/[^a-z0-9_]+/)
+      .filter(w => w.length >= 3 && !GENERIC_SHELL_STOPWORDS.has(w))
+  );
+}
+
+function jaccardSimilarity(setA, setB) {
+  if (!setA.size || !setB.size) return 0;
+  let inter = 0;
+  setA.forEach(t => { if (setB.has(t)) inter++; });
+  return inter / (setA.size + setB.size - inter);
+}
+
+export function checkHintSpecificityAndConsistency(question = {}, context = {}, { strict = false } = {}) {
+  const hints = Array.isArray(question.hints) ? question.hints.map(h => String(h || '').trim()) : [];
+  const reasons = [];
+
+  for (let i = 0; i < hints.length; i++) {
+    const h = hints[i];
+    if (BANNED_GENERIC_HINT_PATTERNS.some(re => re.test(h))) {
+      reasons.push(`Generic filler hint rejected at Hint ${i + 1}: "${h.slice(0, 75)}"`);
+    }
+  }
+
+  // Detect duplicate or near-identical repeated hints across levels
+  const nonTrivialHints = hints.filter(h => h.length > 10);
+  if (nonTrivialHints.length >= 2) {
+    const sets = nonTrivialHints.map(hintTokenSet);
+    for (let i = 0; i < sets.length; i++) {
+      for (let j = i + 1; j < sets.length; j++) {
+        const sim = jaccardSimilarity(sets[i], sets[j]);
+        const identical = nonTrivialHints[i].toLowerCase() === nonTrivialHints[j].toLowerCase();
+        if (identical || (sets[i].size >= 3 && sets[j].size >= 3 && sim >= 0.78)) {
+          reasons.push(`Hints ${i + 1} and ${j + 1} are repetitive and lack progressive differentiation (similarity ${(sim * 100).toFixed(0)}%).`);
+          break;
+        }
+      }
+      if (reasons.length > 0) break;
+    }
+  }
+
+  if (strict) {
+    if (hints.length !== 4) {
+      reasons.push(`Question requires exactly 4 progressive hints (found ${hints.length}).`);
+    } else {
+      hints.forEach((h, idx) => {
+        if (h.length < 18) {
+          reasons.push(`Hint ${idx + 1} is too brief or uninformative (${h.length} chars) to guide reasoning.`);
+        }
+      });
+
+      const anchorPool = hintTokenSet([
+        question.questionText || question.text || '',
+        question.concept || '',
+        context.concept || '',
+        question.modelAnswer || '',
+        question.explanation || '',
+        ...(question.expectedKeywords || [])
+      ].join(' '));
+
+      if (anchorPool.size >= 3) {
+        let groundedCount = 0;
+        hints.forEach(h => {
+          const hs = hintTokenSet(h);
+          let matches = 0;
+          hs.forEach(tok => { if (anchorPool.has(tok)) matches++; });
+          if (matches >= 1) groundedCount++;
+        });
+        if (groundedCount < 2) {
+          reasons.push(`Hints lack direct grounding in the specific question/concept/answer (${groundedCount}/4 aligned).`);
+        }
+      }
+    }
+  }
+
+  return {
+    passed: reasons.length === 0,
+    reasons
+  };
+}
+
+export function checkAnswerConsistency(question = {}) {
+  const reasons = [];
+  if (question.type === 'mcq' && Array.isArray(question.options) && typeof question.correctIndex === 'number') {
+    const chosen = String(question.options[question.correctIndex] || '').trim().toLowerCase();
+    const mAns = String(question.modelAnswer || '').trim().toLowerCase();
+    if (chosen && mAns && mAns.length >= 2) {
+      const exactMatches = question.options
+        .map((o, i) => ({ i, norm: String(o || '').trim().toLowerCase() }))
+        .filter(item => item.norm && (mAns === item.norm || (item.norm.length >= 3 && mAns.includes(item.norm) && !chosen.includes(item.norm))));
+      if (exactMatches.length === 1 && exactMatches[0].i !== question.correctIndex) {
+        reasons.push(`MCQ answer-key contradiction: modelAnswer matches Option ${exactMatches[0].i + 1} ("${question.options[exactMatches[0].i]}") while correctIndex points to Option ${question.correctIndex + 1} ("${question.options[question.correctIndex]}").`);
+      }
+    }
+  }
+  return {
+    passed: reasons.length === 0,
+    reasons
   };
 }
 
@@ -104,7 +239,9 @@ export class OutputValidator {
         knowledgeRequirement: true,
         reasoningValidity: true,
         evidenceSupported: true,
-        specificityPassed: true
+        specificityPassed: true,
+        hintSpecificityPassed: true,
+        answerConsistencyPassed: true
       },
       reasons: []
     };
@@ -328,6 +465,21 @@ export class OutputValidator {
 
     if (!specCheck.passed) {
       checks.reasons.push(specCheck.reason);
+    }
+
+    // 8. Hint Specificity & Question-Answer-Hint Consistency Gate
+    const hintCheck = checkHintSpecificityAndConsistency(question, context, {
+      strict: Boolean(context.strictConsistency)
+    });
+    checks.domainQualityGate.hintSpecificityPassed = hintCheck.passed;
+    if (!hintCheck.passed) {
+      checks.reasons.push(...hintCheck.reasons);
+    }
+
+    const ansCheck = checkAnswerConsistency(question);
+    checks.domainQualityGate.answerConsistencyPassed = ansCheck.passed;
+    if (!ansCheck.passed) {
+      checks.reasons.push(...ansCheck.reasons);
     }
 
     const isValid = checks.schemaValid && checks.antiLeakPassed && checks.notDuplicate && checks.safeRendering && checks.reasons.length === 0;

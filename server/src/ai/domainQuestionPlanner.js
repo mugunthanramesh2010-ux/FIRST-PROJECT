@@ -172,14 +172,19 @@ export class DomainQuestionPlanner {
       ? targetConcepts[index % targetConcepts.length]
       : null;
 
-    const selectedConcept = concept && concept !== cleanTop
+    const selectedConcept = concept && normalizeString(concept) !== normalizeString(cleanTop)
       ? concept
-      : (pickedConceptObj?.name || cleanTop);
+      : (pickedConceptObj?.name || acq.knowledge?.concepts?.[index % Math.max(1, (acq.knowledge?.concepts || []).length)]?.name || cleanTop);
 
     const selectedOperation = structure.preferredOperations[index % structure.preferredOperations.length];
-    const resolvedLO = learningObjective
-      || pickedConceptObj?.learningObjective
-      || `Apply ${selectedOperation.replace(/_/g, ' ')} to analyze ${selectedConcept} within ${cleanTop}`;
+    const trivialLoRe = /^(?:understand|learn|know|review|explain|describe)\s+(?:the\s+)?(?:topic|subject|fundamentals|basics|principles|concepts?)(?:\s+of\s+.+)?$/i;
+    const rawCandidateLo = (learningObjective && !trivialLoRe.test(learningObjective.trim()))
+      ? learningObjective.trim()
+      : (pickedConceptObj?.learningObjective && !trivialLoRe.test(String(pickedConceptObj.learningObjective).trim())
+          ? pickedConceptObj.learningObjective
+          : '');
+    const resolvedLO = rawCandidateLo
+      || `Perform ${selectedOperation.replace(/_/g, ' ')} on ${selectedConcept} within ${cleanTop} using domain-specific evidence`;
 
     const equations = pickedConceptObj?.equations?.length > 0
       ? pickedConceptObj.equations
@@ -194,20 +199,68 @@ export class DomainQuestionPlanner {
       ...((acq.knowledge?.knowledgeDimensions?.coreConcepts || []).slice(0, 3))
     ]));
 
+    const conceptDef = pickedConceptObj?.definition
+      || pickedConceptObj?.governingPrinciples
+      || acq.knowledge?.knowledgeDimensions?.topicDefinition
+      || `${selectedConcept} (${structure.domain}): ${mergedDimensions.slice(0, 3).join(', ')}`;
+
+    const evidenceStrings = passages.slice(0, 4).map(p =>
+      typeof p === 'string' ? p : `[${p.sourceFile || p.sourceDocument || 'Ref'}, p.${p.page || p.pageNumber || 1}] ${(p.text || '').slice(0, 180)}`
+    );
+    if (evidenceStrings.length === 0 && pickedConceptObj?.provenance) {
+      evidenceStrings.push(pickedConceptObj.provenance);
+    }
+    if (evidenceStrings.length === 0 && equations.length > 0) {
+      evidenceStrings.push(`Governing relations: ${equations.slice(0, 2).join('; ')}`);
+    }
+
+    const cognitiveMap = { Foundation: 'Understand', Intermediate: 'Apply', Advanced: 'Analyze' };
+    const cogLevel = cognitiveMap[difficulty] || 'Apply';
+    const concreteTargetSummary = `${selectedOperation.replace(/_/g, ' ')} on ${selectedConcept}: ${resolvedLO}`;
+    const expectedEvidenceSummary = pickedConceptObj?.expectedAnswer
+      || equations.slice(0, 2).join('; ')
+      || `Demonstrate ${selectedOperation.replace(/_/g, ' ')} referencing ${mergedDimensions.slice(0, 2).join(' and ')}`;
+
     return {
       ready: true,
       hasVerifiedEvidence: Boolean(acq.adequateKnowledge || passages.length > 0 || pickedConceptObj),
       sourceType: acq.sourceType || (pickedConceptObj ? 'curriculum_registry' : 'domain_structure'),
       subject: cleanSubj,
       topic: cleanTop,
-      subtopic: pickedConceptObj?.subtopic || acq.knowledge?.subtopics?.[index % Math.max(1, (acq.knowledge?.subtopics || []).length)] || cleanTop,
+      subtopic: pickedConceptObj?.subtopic || acq.knowledge?.subtopics?.[index % Math.max(1, (acq.knowledge?.subtopics || []).length)] || selectedConcept,
       domainStructure: {
         ...structure,
         dimensions: mergedDimensions
       },
-      assessmentTarget: {
-        concept: selectedConcept,
+      blueprint: {
+        domain: structure.domain || cleanSubj,
+        subject: cleanSubj,
+        topic: cleanTop,
+        subtopic: pickedConceptObj?.subtopic || acq.knowledge?.subtopics?.[index % Math.max(1, (acq.knowledge?.subtopics || []).length)] || selectedConcept,
+        actualConcept: selectedConcept,
+        conceptDefinition: conceptDef,
+        knowledgeEvidence: evidenceStrings,
         learningObjective: resolvedLO,
+        assessmentTarget: concreteTargetSummary,
+        specificSkillBeingTested: selectedOperation,
+        reasoningRequired: (structure.requiredComponents || mergedDimensions.slice(0, 3)).join('; '),
+        expectedEvidenceInAnswer: expectedEvidenceSummary,
+        questionType: questionFormat,
+        difficulty,
+        cognitiveLevel: cogLevel
+      },
+      assessmentTarget: {
+        domain: structure.domain || cleanSubj,
+        actualConcept: selectedConcept,
+        concept: selectedConcept,
+        conceptDefinition: conceptDef,
+        knowledgeEvidence: evidenceStrings,
+        learningObjective: resolvedLO,
+        specificSkillBeingTested: selectedOperation,
+        reasoningRequired: (structure.requiredComponents || mergedDimensions.slice(0, 3)).join('; '),
+        expectedEvidenceInAnswer: expectedEvidenceSummary,
+        assessmentTarget: concreteTargetSummary,
+        cognitiveLevel: cogLevel,
         requiredKnowledge: mergedDimensions,
         reasoningOperation: selectedOperation,
         governingRelations: equations.slice(0, 4),
