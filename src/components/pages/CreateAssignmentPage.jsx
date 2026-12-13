@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   PlusCircle,
   CheckCircle2,
@@ -85,10 +85,15 @@ export default function CreateAssignmentPage({ currentUser, onNavigate }) {
 
   const [ollamaStatus, setOllamaStatus] = useState({ available: false, activeModel: null });
   const [loading, setLoading] = useState(false);
+  const [publishStage, setPublishStage] = useState('');
   const [uploadStatus, setUploadStatus] = useState({ status: 'idle', message: '' });
   const [createdAssessment, setCreatedAssessment] = useState(null);
   const [error, setError] = useState('');
   const [lanInfo, setLanInfo] = useState({ hostIp: '127.0.0.1', port: 5173, studentUrl: 'http://localhost:5173/' });
+
+  const publishInFlightRef = useRef(false);
+  const publishRequestIdRef = useRef(null);
+  const previewSignatureRef = useRef('');
 
   // Preview Modal State
   const [previewModalOpen, setPreviewModalOpen] = useState(false);
@@ -107,10 +112,23 @@ export default function CreateAssignmentPage({ currentUser, onNavigate }) {
 
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
+    publishRequestIdRef.current = null;
     setFormData(prev => ({
       ...prev,
       [name]: type === 'checkbox' ? checked : value
     }));
+  };
+
+  const parseJsonSafe = async (res) => {
+    const raw = await res.text();
+    if (!raw || !raw.trim()) {
+      return { parseError: `Server returned an empty response (HTTP ${res.status}).` };
+    }
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return { parseError: `Server returned non-JSON response (HTTP ${res.status}).` };
+    }
   };
 
   const toggleSection = (sec) => {
@@ -174,10 +192,13 @@ export default function CreateAssignmentPage({ currentUser, onNavigate }) {
       const content = event.target?.result;
       if (typeof content !== 'string') return;
 
+      const controller = new AbortController();
+      const uploadTimeout = setTimeout(() => controller.abort(), 30000);
       try {
         const res = await fetch('/api/documents/upload', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({
             facultyId: currentUser?.regNo || currentUser?.username || 'faculty',
             subjectId: formData.subjectId?.trim() || formData.subject?.trim() || 'GENERAL',
@@ -193,7 +214,8 @@ export default function CreateAssignmentPage({ currentUser, onNavigate }) {
             }
           })
         });
-        const data = await res.json();
+        const data = await parseJsonSafe(res);
+        if (data?.parseError) throw new Error(data.parseError);
         if (data && data.success && Array.isArray(data.chunks) && data.chunks.length > 0) {
           const cleanExtracted = data.chunks
             .map(c => `[${c.sourceFile}${c.section ? ', ' + c.section : ''}${c.page ? ', p.' + c.page : ''}] ${c.text}`)
@@ -201,6 +223,7 @@ export default function CreateAssignmentPage({ currentUser, onNavigate }) {
           const extractedConcepts = Array.isArray(data.knowledgeAcquired?.concepts) && data.knowledgeAcquired.concepts.length > 0
             ? data.knowledgeAcquired.concepts.join(', ')
             : null;
+          publishRequestIdRef.current = null;
           setFormData(prev => ({
             ...prev,
             documentContext: cleanExtracted,
@@ -213,14 +236,21 @@ export default function CreateAssignmentPage({ currentUser, onNavigate }) {
           });
           return;
         }
-        const errMsg = data?.manifest?.warnings?.[0] || data?.error || `Could not extract readable academic content from ${file.name}.`;
+        const errMsg = data?.manifest?.warnings?.[0] || data?.error || data?.message || `Could not extract readable academic content from ${file.name}.`;
         setFormData(prev => ({ ...prev, documentContext: '', uploadedFileName: '' }));
         setUploadStatus({ status: 'error', message: errMsg });
         setError(errMsg);
       } catch (uploadErr) {
+        if (uploadErr.name === 'AbortError') {
+          const timeoutMsg = `Parsing ${file.name} timed out. Verify file size/integrity and retry.`;
+          setUploadStatus({ status: 'error', message: timeoutMsg });
+          setError(timeoutMsg);
+          return;
+        }
         if (!isBinaryFormat) {
           const cleanLocal = sanitizePlainText(content);
           if (cleanLocal) {
+            publishRequestIdRef.current = null;
             setFormData(prev => ({
               ...prev,
               documentContext: cleanLocal,
@@ -230,10 +260,12 @@ export default function CreateAssignmentPage({ currentUser, onNavigate }) {
             return;
           }
         }
-        const failMsg = `Document extraction requires the backend parser service for .${ext} files. Binary content was not loaded as raw text.`;
+        const failMsg = `Document extraction requires the backend parser service for .${ext} files (${uploadErr.message}).`;
         setFormData(prev => ({ ...prev, documentContext: '', uploadedFileName: '' }));
         setUploadStatus({ status: 'error', message: failMsg });
         setError(failMsg);
+      } finally {
+        clearTimeout(uploadTimeout);
       }
     };
 
@@ -303,6 +335,7 @@ export default function CreateAssignmentPage({ currentUser, onNavigate }) {
       });
 
       setPreviewQuestions(resolvedQuestions);
+      previewSignatureRef.current = `${cleanSubj}::${cleanTop}::${previewCount}::${(formData.documentContext || '').length}`;
       setPreviewModalOpen(true);
     } catch (err) {
       setError(err.message || 'Failed to generate preview questions.');
@@ -312,29 +345,104 @@ export default function CreateAssignmentPage({ currentUser, onNavigate }) {
   };
 
   const handleSubmit = async (e) => {
-    e.preventDefault();
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    if (publishInFlightRef.current || loading) return;
+
+    if (uploadStatus.status === 'uploading') {
+      return setError('Uploaded document is still being processed. Wait until extraction completes before publishing.');
+    }
+
     setError('');
+    setCreatedAssessment(null);
 
     const count = parseInt(formData.questionCount, 10);
+    const duration = parseInt(formData.durationMinutes, 10);
+    const totalMarksNum = parseInt(formData.totalMarks, 10);
     if (!count || count < 1 || count > 100) {
       return setError('Question count must be between 1 and 100 questions.');
     }
-
+    if (!duration || duration < 1) {
+      return setError('Duration must be at least 1 minute.');
+    }
+    if (!totalMarksNum || totalMarksNum < 1) {
+      return setError('Total marks must be at least 1.');
+    }
     if (!formData.title.trim() || !formData.subject.trim() || !formData.topic.trim()) {
       return setError('Please fill in Assessment Title, Subject, and Topic.');
     }
+    if (!Array.isArray(formData.targetSections) || formData.targetSections.length === 0) {
+      return setError('Please select at least one authorized target section.');
+    }
 
+    publishInFlightRef.current = true;
     setLoading(true);
+    setPublishStage('Validating assessment...');
+
+    const reqId = publishRequestIdRef.current || `pub_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    publishRequestIdRef.current = reqId;
+
+    const controller = new AbortController();
+    const requestTimeout = setTimeout(() => controller.abort(), 55000);
+    let statusPoller = null;
+
     try {
+      // Check if an earlier attempt with this idempotency key already completed or is still in progress
+      try {
+        const preCheck = await fetch('/api/assessments/publish-status', {
+          method: 'GET',
+          headers: { 'x-request-id': reqId }
+        });
+        if (preCheck.ok) {
+          const preBody = await parseJsonSafe(preCheck);
+          if (preBody?.status === 'published' && preBody?.assessment) {
+            setPublishStage('Assessment published successfully!');
+            setCreatedAssessment(preBody.assessment);
+            publishRequestIdRef.current = null;
+            return;
+          }
+        }
+      } catch {
+        // Proceed with publish POST if status endpoint is unreachable
+      }
+
+      if (formData.uploadedFileName || formData.documentContext) {
+        setPublishStage('Processing uploaded documents...');
+      }
+
       const isBiotechSubj = /biotech|bio/i.test(formData.subject);
       let conceptsList = formData.concepts.split(',').map(c => c.trim()).filter(Boolean);
       if (!isBiotechSubj) {
-        // Quarantine any accidental biotechnology concepts from contaminating non-biotech assignments
         conceptsList = conceptsList.filter(c => !/oxygen transfer|bioreactor|kla|fermentation|culture broth|sterilization/i.test(c));
         if (conceptsList.length === 0) conceptsList = [formData.topic.trim()];
       }
 
+      const currentSig = `${formData.subject.trim()}::${formData.topic.trim()}::${count}::${(formData.documentContext || '').length}`;
+      const reusableQuestions = previewQuestions.length === count && previewSignatureRef.current === currentSig
+        ? previewQuestions
+        : undefined;
+
+      setPublishStage('Generating questions...');
+
+      // Poll authoritative backend progress stage while POST runs
+      statusPoller = setInterval(async () => {
+        try {
+          const sRes = await fetch('/api/assessments/publish-status', {
+            method: 'GET',
+            headers: { 'x-request-id': reqId }
+          });
+          if (sRes.ok) {
+            const sJson = await parseJsonSafe(sRes);
+            if (sJson?.stage && !sJson?.parseError) {
+              setPublishStage(sJson.stage);
+            }
+          }
+        } catch {
+          // Ignore transient poll errors
+        }
+      }, 900);
+
       const payload = {
+        clientRequestId: reqId,
         title: formData.title.trim(),
         subject: formData.subject.trim(),
         subjectId: formData.subjectId.trim(),
@@ -346,8 +454,8 @@ export default function CreateAssignmentPage({ currentUser, onNavigate }) {
         classYear: formData.targetYear,
         targetSections: formData.targetSections,
         instructions: formData.instructions,
-        durationMinutes: parseInt(formData.durationMinutes, 10) || 15,
-        totalMarks: parseInt(formData.totalMarks, 10) || 100,
+        durationMinutes: duration,
+        totalMarks: totalMarksNum,
         questionCount: count,
         questionFormats: formData.questionFormats,
         difficultyPolicy: formData.difficultyPolicy,
@@ -362,57 +470,80 @@ export default function CreateAssignmentPage({ currentUser, onNavigate }) {
         answerDisclosurePolicy: formData.answerDisclosurePolicy,
         status: formData.status,
         documentContext: formData.documentContext,
-        uploadedFileName: formData.uploadedFileName
+        uploadedFileName: formData.uploadedFileName,
+        ...(reusableQuestions ? { questions: reusableQuestions } : {})
       };
 
-      // 1. Submit to authoritative server endpoint
       const res = await fetch('/api/assessments/create', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-request-id': reqId
+        },
+        signal: controller.signal,
         body: JSON.stringify({
           ...payload,
           facultyUser: {
             username: currentUser?.regNo || currentUser?.username || 'faculty',
             name: currentUser?.fullName || currentUser?.name || 'Lead Faculty Examiner',
-            department: currentUser?.department || formData.targetDepartment
+            department: currentUser?.department || formData.targetDepartment,
+            role: 'faculty'
           }
         })
       });
 
-      const serverRes = await res.json();
-      if (!serverRes.success) {
-        throw new Error(serverRes.error || 'Server rejected assessment creation.');
+      setPublishStage('Validating questions and marks...');
+      const serverRes = await parseJsonSafe(res);
+      if (serverRes?.parseError) {
+        throw new Error(serverRes.parseError);
+      }
+      if (!res.ok || !serverRes?.success || !serverRes?.assessment) {
+        throw new Error(serverRes?.message || serverRes?.error || `Server rejected assessment publication (HTTP ${res.status}).`);
       }
 
-      // 2. Also synchronize to local cohort storage for client compatibility
+      setPublishStage('Saving assessment...');
+      const published = serverRes.assessment;
       const cohortLabel = `Year ${formData.targetYear} • Sec ${formData.targetSections.join(', ')} (${formData.targetDepartment})`;
-      saveCohortAssignment({
-        id: serverRes.assessment.id,
-        assignmentName: formData.title.trim(),
-        subjectName: formData.subject.trim(),
-        subject: formData.subject.trim(),
-        subjectId: serverRes.assessment.subjectId,
-        topic: formData.topic.trim(),
-        targetYear: formData.targetYear,
-        targetSection: formData.targetSections[0] || 'A',
-        targetSections: formData.targetSections,
-        targetDepartment: formData.targetDepartment,
-        assignedTo: cohortLabel,
-        deadlineMinutes: parseInt(formData.durationMinutes, 10) || 15,
-        totalMarks: parseInt(formData.totalMarks, 10) || 100,
-        questionCount: count,
-        difficultyPolicy: formData.difficultyPolicy,
-        hintPolicy: formData.allowProgressiveHints ? 'Progressive 4-Level Guidance' : 'Disabled',
-        mode: formData.mode,
-        documentContext: formData.documentContext,
-        facultyName: currentUser?.fullName || 'Lead Faculty Examiner',
-        facultyId: currentUser?.regNo || 'faculty'
-      });
+      try {
+        saveCohortAssignment({
+          id: published.id,
+          assignmentName: formData.title.trim(),
+          subjectName: formData.subject.trim(),
+          subject: formData.subject.trim(),
+          subjectId: published.subjectId,
+          topic: formData.topic.trim(),
+          targetYear: formData.targetYear,
+          targetSection: formData.targetSections[0] || 'A',
+          targetSections: formData.targetSections,
+          targetDepartment: formData.targetDepartment,
+          assignedTo: cohortLabel,
+          deadlineMinutes: duration,
+          totalMarks: totalMarksNum,
+          questionCount: published.questionCount || count,
+          difficultyPolicy: formData.difficultyPolicy,
+          hintPolicy: formData.allowProgressiveHints ? 'Progressive 4-Level Guidance' : 'Disabled',
+          mode: formData.mode,
+          documentContext: published.documentContext || formData.documentContext,
+          facultyName: currentUser?.fullName || 'Lead Faculty Examiner',
+          facultyId: currentUser?.regNo || 'faculty'
+        });
+      } catch {
+        // Server persistence succeeded authoritatively; do not fail publication if local mirror quota is full
+      }
 
-      setCreatedAssessment(serverRes.assessment);
+      setPublishStage('Assessment published successfully!');
+      publishRequestIdRef.current = null;
+      setCreatedAssessment(published);
     } catch (err) {
-      setError(err.message || 'Failed to create assessment.');
+      if (err?.name === 'AbortError') {
+        setError('Publishing timed out waiting for server response. Your configuration and uploaded document are preserved — click Retry Publish (idempotent check will prevent duplicates).');
+      } else {
+        setError(err?.message || 'Failed to publish assessment.');
+      }
     } finally {
+      clearTimeout(requestTimeout);
+      if (statusPoller) clearInterval(statusPoller);
+      publishInFlightRef.current = false;
       setLoading(false);
     }
   };
@@ -460,9 +591,26 @@ export default function CreateAssignmentPage({ currentUser, onNavigate }) {
           </div>
 
           {error && (
-            <div className="p-4 rounded-xl bg-[#FFF0F0] border-2 border-[#FECACA] text-[#C53030] text-sm font-bold flex items-center gap-2">
-              <AlertCircle className="w-5 h-5 shrink-0" />
-              <span>{error}</span>
+            <div className="p-4 rounded-xl bg-[#FFF0F0] border-2 border-[#FECACA] text-[#C53030] text-sm font-bold flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-5 h-5 shrink-0" />
+                <span>{error}</span>
+              </div>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={handleSubmit}
+                className="px-4 py-1.5 rounded-lg bg-[#C53030] hover:bg-[#9B2C2C] text-white text-xs font-extrabold cursor-pointer shrink-0 disabled:opacity-50"
+              >
+                Retry Publish
+              </button>
+            </div>
+          )}
+
+          {loading && publishStage && (
+            <div className="p-3.5 rounded-xl bg-[#FFF8E8] border-2 border-[#E2D3A7] text-[#8B5E34] text-xs font-bold flex items-center gap-2.5">
+              <Clock className="w-4 h-4 text-[#B7791F] animate-spin shrink-0" />
+              <span>{publishStage}</span>
             </div>
           )}
 
@@ -902,10 +1050,10 @@ export default function CreateAssignmentPage({ currentUser, onNavigate }) {
 
               <button
                 type="submit"
-                disabled={loading}
-                className="flex-1 w-full py-3.5 rounded-xl bg-[#B7791F] hover:bg-[#975A16] text-white text-sm sm:text-base font-extrabold shadow-lg shadow-[#B7791F]/25 transition-all cursor-pointer text-center"
+                disabled={loading || uploadStatus.status === 'uploading'}
+                className="flex-1 w-full py-3.5 rounded-xl bg-[#B7791F] hover:bg-[#975A16] disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm sm:text-base font-extrabold shadow-lg shadow-[#B7791F]/25 transition-all cursor-pointer text-center"
               >
-                {loading ? 'Publishing Assessment...' : `Publish Viva (${formData.questionCount} Qs to Year ${formData.targetYear} • Sec ${formData.targetSections.join(', ')})`}
+                {loading ? (publishStage || 'Publishing Assessment...') : `Publish Viva (${formData.questionCount} Qs to Year ${formData.targetYear} • Sec ${formData.targetSections.join(', ')})`}
               </button>
             </div>
 

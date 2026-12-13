@@ -3220,8 +3220,8 @@ export const ACADEMIC_REGISTRY = {
                 hints: [
                   'Apply the CMOS dynamic switching power equation P_dyn = alpha * C_L * V_DD^2 * f.',
                   'Convert 200 femtofarads (fF) to 200e-15 F and 1 GHz to 1e9 Hz.',
-                  'Compute C_L * V_DD^2 * f first: 2e-13 * 1 * 1e9 = 200 uW.',
-                  'Multiply by the switching activity factor alpha = 0.5 to obtain 100 uW.'
+                  'Compute C_L * V_DD^2 * f first to get the unscaled switching power.',
+                  'Multiply that product by the activity factor alpha = 0.5 and express the final result in microwatts.'
                 ],
                 expectedKeywords: ['dynamic power', 'cmos', 'capacitance', 'switching activity', '100 uw']
               },

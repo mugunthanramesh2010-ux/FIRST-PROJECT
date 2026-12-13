@@ -12,6 +12,10 @@ import { dynamicKnowledgeBase } from '../ai/dynamicKnowledgeBase.js';
 import { duplicateDetector } from '../ai/duplicateDetector.js';
 import { domainQuestionPlanner } from '../ai/domainQuestionPlanner.js';
 import { questionGenerator } from '../ai/questionGenerator.js';
+import { outputValidator, checkHintSpecificityAndConsistency } from '../ai/outputValidator.js';
+import { deriveQuestionSpecificHints } from '../ai/hintGenerator.js';
+import { modelRegistry, SINGLE_ACTIVE_MODEL } from '../ai/modelRegistry.js';
+import { generateQuestionsFromDocument } from '../../../src/services/aiQuestionService.js';
 
 const ASSESSMENTS_DIR = path.resolve(process.cwd(), 'Viva_Records', 'Assessments');
 const ASSESSMENTS_FILE = path.join(ASSESSMENTS_DIR, 'assessments.json');
@@ -22,6 +26,8 @@ export class AssessmentManager {
     this.ensureDir();
     this.assessments = this.loadAssessments();
     this.attempts = this.loadAttempts();
+    this.idempotencyCache = new Map();
+    this.publishJobs = new Map();
   }
 
   ensureDir() {
@@ -44,7 +50,32 @@ export class AssessmentManager {
 
   saveAssessments() {
     this.ensureDir();
-    fs.writeFileSync(ASSESSMENTS_FILE, JSON.stringify(this.assessments, null, 2), 'utf-8');
+    const tmpFile = `${ASSESSMENTS_FILE}.${Date.now()}.tmp`;
+    const serialized = JSON.stringify(this.assessments, null, 2);
+    try {
+      fs.writeFileSync(tmpFile, serialized, 'utf-8');
+      fs.renameSync(tmpFile, ASSESSMENTS_FILE);
+    } catch (err) {
+      try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch (_) {}
+      throw new Error(`DATABASE_PERSISTENCE_FAILED: Could not commit assessments archive (${err.message})`);
+    }
+  }
+
+  getPublishJobStatus(requestId) {
+    if (!requestId) return null;
+    const job = this.publishJobs.get(requestId);
+    if (job) return job;
+    const cached = this.idempotencyCache.get(requestId);
+    if (cached && this.assessments[cached.id]) {
+      return {
+        requestId,
+        status: 'published',
+        stage: 'Assessment published successfully!',
+        assessmentId: cached.id,
+        assessment: cached
+      };
+    }
+    return null;
   }
 
   loadAttempts() {
@@ -69,335 +100,515 @@ export class AssessmentManager {
   // --------------------------------------------------------------------------
 
   /**
-   * Create and publish/schedule a new assessment with full cohort assignment rules.
+   * Bounded single-batch Ollama question synthesis with AbortController timeout
+   * Avoids serial N×60s hangs while publishing larger assessments.
+   */
+  async _generateOllamaBatchForPublish({
+    subject,
+    topic,
+    concepts,
+    neededCount,
+    questionFormats,
+    difficulty,
+    docContext,
+    existingQuestions,
+    deadlineMs
+  }) {
+    const remainingBudgetMs = deadlineMs - Date.now();
+    if (remainingBudgetMs < 3500) return [];
+
+    const localModel = modelRegistry.getModelForRole('reasoning') || SINGLE_ACTIVE_MODEL;
+    const batchTarget = Math.min(4, Math.max(1, neededCount));
+    const preferMcq = !Array.isArray(questionFormats) || questionFormats.includes('mcq');
+    const qType = preferMcq ? 'mcq' : 'text';
+    const existingList = existingQuestions.slice(-5).map(q => `- ${q.questionText}`).join('\n');
+
+    const prompt = `You are a university viva examiner in "${subject}" on "${topic}" (concepts: ${concepts.join(', ')}).
+${docContext ? `AUTHORITATIVE REFERENCE MATERIAL:\n${docContext.slice(0, 1400)}\n\n` : ''}${existingList ? `DO NOT REPEAT:\n${existingList}\n\n` : ''}Generate ${batchTarget} distinct, concrete academic questions testing "${subject} -> ${topic}".
+Rules:
+1. NEVER write broad generic stems ("Explain the fundamental principles/core mechanism/working/architecture/applications of ${topic}").
+2. Every MCQ MUST have 4 plausible options, correctIndex matching modelAnswer cleanly, and 4 progressive question-specific hints (never generic "Recall the basic formula").
+Return STRICT JSON:
+{
+  "questions": [
+    {
+      "concept": "Concrete concept tested",
+      "learningObjective": "Specific measurable objective",
+      "questionText": "Concrete academic question",
+      "type": "${qType}",
+      "options": ${preferMcq ? '["Option A", "Option B", "Option C", "Option D"]' : 'null'},
+      "correctIndex": 0,
+      "modelAnswer": "Exact expected answer",
+      "explanation": "Step-by-step rationale",
+      "hints": ["Hint 1", "Hint 2", "Hint 3", "Hint 4"],
+      "expectedKeywords": ["kw1", "kw2", "kw3"]
+    }
+  ]
+}`;
+
+    const controller = new AbortController();
+    const timeoutMs = Math.min(20000, Math.max(3500, remainingBudgetMs));
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch('http://127.0.0.1:11434/api/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: localModel,
+          prompt,
+          stream: false,
+          format: 'json',
+          options: { temperature: 0.35, num_ctx: 2048, num_predict: 1100, top_p: 0.9 }
+        })
+      });
+      if (!res.ok) return [];
+      const data = await res.json();
+      const parsed = JSON.parse(data.response || '{}');
+      return Array.isArray(parsed.questions) ? parsed.questions : [];
+    } catch {
+      return [];
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Create and publish/schedule a new assessment with full cohort assignment rules,
+   * bounded generation timeouts, strict validation, atomic persistence, and idempotency.
    */
   async createAssessment(data, facultyUser) {
-    const title = String(data.title || data.assignmentName || '').trim();
-    const subject = String(data.subject || '').trim();
-    const topic = String(data.topic || '').trim();
-
-    if (!title || !subject || !topic) {
-      throw new Error('Title, subject, and topic are mandatory to create an assessment.');
-    }
-
-    const classYear = String(data.classYear || data.targetYear || 'III').trim();
-    // Normalize target sections to array
-    let targetSections = [];
-    if (Array.isArray(data.targetSections) && data.targetSections.length > 0) {
-      targetSections = data.targetSections.map(s => String(s).trim().toUpperCase());
-    } else if (data.targetSection) {
-      targetSections = [String(data.targetSection).trim().toUpperCase()];
-    } else {
-      targetSections = ['A']; // Default to Section A to prevent accidental institution-wide assignment
-    }
-
-    const department = String(data.department || data.targetDepartment || facultyUser?.department || (subject.toLowerCase().includes('electrical') ? 'Electrical and Electronics Engineering' : subject.toLowerCase().includes('communication') ? 'Electronics and Communication Engineering' : subject.toLowerCase().includes('computer') ? 'Computer Science and Engineering' : subject.toLowerCase().includes('mechanical') ? 'Mechanical Engineering' : subject.toLowerCase().includes('civil') ? 'Civil Engineering' : subject.toLowerCase().includes('biotech') ? 'Biotechnology Engineering' : 'General Engineering')).trim();
-    const semester = String(data.semester || '5').trim();
-    const academicYear = String(data.academicYear || '2026-2027').trim();
-    const durationMinutes = Math.max(1, parseInt(data.durationMinutes || data.deadlineMinutes || 15, 10));
-    const totalMarks = Math.max(10, parseInt(data.totalMarks || 100, 10));
-    const questionCount = Math.max(1, Math.min(100, parseInt(data.questionCount || 10, 10)));
-    const allowProgressiveHints = data.allowProgressiveHints !== false;
-    const answerDisclosurePolicy = data.answerDisclosurePolicy || 'after_submission'; // 'never' | 'after_submission' | 'after_close'
-    const status = data.status || 'published'; // 'draft' | 'scheduled' | 'published' | 'closed'
-
-    // Document grounding: sanitize inline text & preserve structured passages
-    let inlineDocContext = data.documentContext || '';
-    let docContext = '';
-    let retrievedPassages = [];
-    let docVersion = 'none';
-    if (inlineDocContext) {
-      if (documentProcessor.hasBinaryOrEncodingCorruption(inlineDocContext)) {
-        throw new Error('CORRUPTED_DOCUMENT: Submitted document content contains binary archive bytes or encoding corruption. Upload via the document parser instead.');
+    const requestId = String(data.clientRequestId || data.idempotencyKey || '').trim();
+    if (requestId) {
+      const existingCached = this.idempotencyCache.get(requestId);
+      if (existingCached && this.assessments[existingCached.id]) {
+        return existingCached;
       }
-      const cleanedChunks = documentProcessor.chunkText(inlineDocContext, data.uploadedFileName || 'inline_reference.txt', { subject, topic });
-      docContext = cleanedChunks.length > 0
-        ? cleanedChunks.map(c => c.text).join('\n\n')
-        : (inlineDocContext.toLowerCase().includes('[content_types]') || inlineDocContext.toLowerCase().includes('schemas.openxmlformats.org') ? '' : inlineDocContext);
-    } else {
-      const retrieval = referenceRetriever.retrievePassages(facultyUser?.username, data.subjectId || subject, topic, 5, {
-        subject,
-        topic,
-        documentId: data.documentId || data.uploadedFileName || ''
-      });
-      if (retrieval.found) {
-        retrievedPassages = retrieval.passages;
-        docContext = retrieval.passages.map(p => `[${p.sourceFile}, p.${p.pageNumber}] ${p.text}`).join('\n\n');
-        docVersion = retrieval.passages[0]?.documentVersion || 'indexed';
+      const existingJob = this.publishJobs.get(requestId);
+      if (existingJob && existingJob.status === 'publishing' && existingJob.promise) {
+        return existingJob.promise;
       }
     }
 
-    // Dynamic Knowledge Acquisition & Cross-Subject Verification
-    const acq = await dynamicKnowledgeBase.acquireTopicKnowledge({
-      subject,
-      topic,
-      subjectId: data.subjectId,
-      facultyId: facultyUser?.username,
-      documentContext: inlineDocContext ? docContext : '',
-      referencePassages: retrievedPassages,
-      staffSyllabus: Array.isArray(data.concepts) && data.concepts.length > 0 && !(data.concepts.length === 1 && data.concepts[0] === topic)
-        ? data.concepts.join('. ')
-        : '',
-      interdisciplinary: Boolean(data.interdisciplinary),
-      useOllama: Boolean(data.useOllama)
-    });
-
-    if (acq.error === 'CROSS_SUBJECT_CONTAMINATION') {
-      throw new Error(`CROSS_SUBJECT_CONTAMINATION: ${acq.message}`);
-    }
-
-    if (data.requireVerifiedKnowledge && !acq.adequateKnowledge) {
-      throw new Error(`INSUFFICIENT_TOPIC_KNOWLEDGE: ${acq.message}`);
-    }
-
-    if (!docContext && acq.adequateKnowledge && Array.isArray(acq.knowledge?.passages) && acq.knowledge.passages.length > 0) {
-      docContext = acq.knowledge.passages.map(p => `[${p.sourceFile}, p.${p.pageNumber || 1}] ${p.text}`).join('\n\n');
-      docVersion = acq.knowledge.knowledgeVersion || 'kb_indexed';
-    }
-
-    // Question package: validate provided questions or generate and validate dynamically
-    let questions = [];
-    if (Array.isArray(data.questions) && data.questions.length > 0) {
-      questions = data.questions.map(q => {
-        const val = ValidateQuestion(q, { subjectName: subject, topic, concept: q.concept || topic });
-        if (!val.valid) {
-          throw new Error(`Question validation failed: ${(val.errors || val.reasons || []).join(', ')}`);
+    const runPublish = async () => {
+      const setJobProgress = (stage, status = 'publishing', extra = {}) => {
+        if (requestId) {
+          this.publishJobs.set(requestId, {
+            ...(this.publishJobs.get(requestId) || {}),
+            requestId,
+            status,
+            stage,
+            updatedAt: new Date().toISOString(),
+            ...extra
+          });
         }
-        return {
-          id: q.id || `q_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-          topic,
-          subject,
-          concept: q.concept || topic,
-          learningObjective: q.learningObjective || '',
-          type: q.type || 'mcq',
-          format: q.format || 'Theory',
-          questionText: q.questionText,
-          options: q.options || [],
-          correctIndex: q.correctIndex !== undefined ? q.correctIndex : 0,
-          explanation: q.explanation || 'Domain verified governing principle.',
-          hints: q.hints || [
-            `Hint 1: Recall the governing relation in ${topic}`,
-            `Hint 2: Identify the fundamental mechanism`,
-            `Hint 3: Consider the boundary conditions and governing variables`,
-            `Hint 4: Review key quantitative dependencies`
-          ],
-          bloomLevel: q.bloomLevel || 'Understanding',
-          diagramSvg: q.diagramSvg || null,
-          marks: q.marks || Math.round(totalMarks / questionCount)
-        };
-      });
-    } else {
-      // Procedurally synthesize and validate guaranteed domain questions
-      const generated = [];
-      const seenFingerprints = new Set();
-      const seenQuestionIds = new Set();
-      const formats = Array.isArray(data.questionFormats) && data.questionFormats.length > 0 ? data.questionFormats : ['mcq', 'descriptive'];
-      const isBiotechSubj = /biotech|bio/i.test(subject);
-      const acquiredConceptObjs = acq.adequateKnowledge && Array.isArray(acq.knowledge?.concepts) ? acq.knowledge.concepts : [];
-      let conceptsList = Array.isArray(data.concepts) && data.concepts.length > 0
-        ? data.concepts
-        : (acquiredConceptObjs.length > 0 ? acquiredConceptObjs.map(c => c.name) : [topic]);
-      if (!isBiotechSubj) {
-        conceptsList = conceptsList.filter(c => !/oxygen transfer|bioreactor|kla|fermentation|culture broth|sterilization/i.test(c));
-        if (conceptsList.length === 0) conceptsList = [topic];
-      }
+      };
 
-      for (let i = 0; i < questionCount; i++) {
-        const qFormat = formats[i % formats.length];
-        const concept = conceptsList[i % conceptsList.length] || topic;
-        const matchedAcqConcept = acquiredConceptObjs[i % Math.max(1, acquiredConceptObjs.length)] || null;
-        const perQuestionRef = matchedAcqConcept?.evidencePassages?.length > 0
-          ? matchedAcqConcept.evidencePassages
-          : (acq.knowledge?.passages?.length > 0 ? [acq.knowledge.passages[i % acq.knowledge.passages.length]] : []);
+      try {
+        setJobProgress('Validating assessment...');
+        const title = String(data.title || data.assignmentName || '').trim();
+        const subject = String(data.subject || '').trim();
+        const topic = String(data.topic || '').trim();
 
-        const targetPlan = await domainQuestionPlanner.buildAssessmentTarget({
-          subject,
-          topic,
-          concept,
-          learningObjective: matchedAcqConcept?.learningObjective || '',
-          difficulty: data.difficultyPolicy || 'Intermediate',
-          questionFormat: qFormat,
-          documentContext: docContext,
-          referenceEvidence: perQuestionRef,
-          facultyId: facultyUser?.username || 'FACULTY_DEFAULT',
-          index: i,
-          useOllamaDiscovery: false
-        });
+        if (!title || !subject || !topic) {
+          throw new Error('Title, subject, and topic are mandatory to create an assessment.');
+        }
 
-        let qPkg = GenerateAcademicQuestionPackage({
-          subjectName: subject,
-          topic,
-          concept: targetPlan.assessmentTarget?.concept || concept,
-          learningObjective: targetPlan.assessmentTarget?.learningObjective || matchedAcqConcept?.learningObjective || '',
-          questionType: qFormat,
-          difficulty: data.difficultyPolicy || 'Intermediate',
-          documentContext: docContext,
-          referencePassages: perQuestionRef,
-          index: i + 1,
-          seenQuestionIds,
-          seenFingerprints
-        });
+        const rawCount = parseInt(data.questionCount ?? data.questionsCount ?? 10, 10);
+        if (!Number.isFinite(rawCount) || rawCount < 1 || rawCount > 100) {
+          throw new Error('Question count must be between 1 and 100 questions.');
+        }
+        const rawDuration = parseInt(data.durationMinutes || data.deadlineMinutes || 15, 10);
+        if (!Number.isFinite(rawDuration) || rawDuration < 1) {
+          throw new Error('Duration must be at least 1 minute.');
+        }
+        const rawMarks = parseInt(data.totalMarks ?? 100, 10);
+        if (!Number.isFinite(rawMarks) || rawMarks < 1) {
+          throw new Error('Total marks must be at least 1.');
+        }
 
-        if ((!qPkg || !qPkg.valid) && data.useOllama !== false) {
-          try {
-            const aiQ = await questionGenerator.generateQuestion({
-              facultyId: facultyUser?.username || 'FACULTY_DEFAULT',
-              subject,
-              topic,
-              conceptId: targetPlan.assessmentTarget?.concept || concept,
-              learningOutcome: targetPlan.assessmentTarget?.learningObjective || `Assess ${concept} in ${topic}`,
-              targetDifficulty: data.difficultyPolicy || 'Intermediate',
-              questionType: qFormat === 'mcq' ? 'mcq' : 'conceptual',
-              documentContext: docContext,
-              referenceEvidence: perQuestionRef,
-              previouslyAskedQuestions: generated
-            }, { useOllamaDiscovery: true });
-            if (aiQ && aiQ.questionText && aiQ.valid !== false) {
-              qPkg = { ...aiQ, valid: true };
-            }
-          } catch (e) {
-            // Fall through to structured error if AI/Ollama is also unavailable
+        const classYear = String(data.classYear || data.targetYear || data.year || 'III').trim();
+        let targetSections = [];
+        if (Array.isArray(data.targetSections) && data.targetSections.length > 0) {
+          targetSections = data.targetSections.map(s => String(s).trim().toUpperCase()).filter(Boolean);
+        } else if (data.targetSection || data.section) {
+          targetSections = [String(data.targetSection || data.section).trim().toUpperCase()].filter(Boolean);
+        } else {
+          targetSections = ['A'];
+        }
+        if (targetSections.length === 0) {
+          throw new Error('At least one authorized target section must be selected.');
+        }
+
+        const department = String(data.department || data.targetDepartment || facultyUser?.department || (subject.toLowerCase().includes('electrical') ? 'Electrical and Electronics Engineering' : subject.toLowerCase().includes('communication') ? 'Electronics and Communication Engineering' : subject.toLowerCase().includes('computer') ? 'Computer Science and Engineering' : subject.toLowerCase().includes('mechanical') ? 'Mechanical Engineering' : subject.toLowerCase().includes('civil') ? 'Civil Engineering' : subject.toLowerCase().includes('biotech') ? 'Biotechnology Engineering' : 'General Engineering')).trim();
+        const semester = String(data.semester || '5').trim();
+        const academicYear = String(data.academicYear || '2026-2027').trim();
+        const durationMinutes = Math.max(1, rawDuration);
+        const totalMarks = Math.max(1, rawMarks);
+        const questionCount = rawCount;
+        const attemptLimit = Math.max(1, parseInt(data.attemptLimit || 1, 10));
+        const allowProgressiveHints = data.allowProgressiveHints !== false;
+        const answerDisclosurePolicy = data.answerDisclosurePolicy || 'after_submission';
+        const targetStatus = data.status || 'published';
+
+        // Document grounding & explicit extraction verification
+        setJobProgress('Processing uploaded documents...');
+        let inlineDocContext = data.documentContext || '';
+        let docContext = '';
+        let retrievedPassages = [];
+        let docVersion = 'none';
+        if (inlineDocContext) {
+          if (documentProcessor.hasBinaryOrEncodingCorruption(inlineDocContext)) {
+            throw new Error('CORRUPTED_DOCUMENT: Submitted document content contains binary archive bytes or encoding corruption. Upload via the document parser instead.');
+          }
+          const cleanedChunks = documentProcessor.chunkText(inlineDocContext, data.uploadedFileName || 'inline_reference.txt', { subject, topic });
+          docContext = cleanedChunks.length > 0
+            ? cleanedChunks.map(c => c.text).join('\n\n')
+            : (inlineDocContext.toLowerCase().includes('[content_types]') || inlineDocContext.toLowerCase().includes('schemas.openxmlformats.org') ? '' : inlineDocContext);
+        } else {
+          const retrieval = referenceRetriever.retrievePassages(facultyUser?.username, data.subjectId || subject, topic, Math.min(12, Math.max(5, questionCount)), {
+            subject,
+            topic,
+            documentId: data.documentId || data.uploadedFileName || ''
+          });
+          if (retrieval.found) {
+            retrievedPassages = retrieval.passages;
+            docContext = retrieval.passages.map(p => `[${p.sourceFile}, p.${p.pageNumber}] ${p.text}`).join('\n\n');
+            docVersion = retrieval.passages[0]?.documentVersion || 'indexed';
+          } else if (data.uploadedFileName && !inlineDocContext) {
+            throw new Error(`DOCUMENT_EXTRACTION_FAILED: No readable academic passages were found for uploaded file "${data.uploadedFileName}". Re-upload a readable PDF, DOCX, PPTX, or TXT file before publishing.`);
           }
         }
 
-        if (!qPkg || !qPkg.valid) {
-          throw new Error(qPkg?.message || `Unable to generate validated question for ${subject} -> ${topic}: ${(qPkg?.validation?.errors || []).join(', ')}`);
+        // Dynamic Knowledge Acquisition & Cross-Subject Verification
+        const acq = await dynamicKnowledgeBase.acquireTopicKnowledge({
+          subject,
+          topic,
+          subjectId: data.subjectId,
+          facultyId: facultyUser?.username,
+          documentContext: inlineDocContext ? docContext : '',
+          referencePassages: retrievedPassages,
+          staffSyllabus: Array.isArray(data.concepts) && data.concepts.length > 0 && !(data.concepts.length === 1 && data.concepts[0] === topic)
+            ? data.concepts.join('. ')
+            : '',
+          interdisciplinary: Boolean(data.interdisciplinary),
+          useOllama: false
+        });
+
+        if (acq.error === 'CROSS_SUBJECT_CONTAMINATION') {
+          throw new Error(`CROSS_SUBJECT_CONTAMINATION: ${acq.message}`);
         }
 
-        const isMcqQ = (qPkg.type || qFormat) === 'mcq';
-        const qObj = {
-          id: qPkg.id || `q_${Date.now()}_${i}_${Math.random().toString(36).substring(2, 6)}`,
-          topic: qPkg.topic || topic,
-          subject: qPkg.subject || subject,
-          concept: qPkg.concept || targetPlan.assessmentTarget?.concept || concept,
-          learningObjective: qPkg.learningObjective || targetPlan.assessmentTarget?.learningObjective || '',
-          assessmentTarget: qPkg.assessmentTarget || targetPlan.assessmentTarget || null,
-          type: qPkg.type || (qFormat === 'descriptive' ? 'text' : qFormat),
-          format: qPkg.format || 'Theory',
-          questionText: qPkg.questionText,
-          options: isMcqQ ? (qPkg.options || []) : null,
-          correctIndex: isMcqQ ? (qPkg.correctIndex ?? 0) : undefined,
-          explanation: qPkg.explanation || qPkg.modelAnswer || '',
-          hints: qPkg.hints,
-          bloomLevel: qPkg.bloomLevel || 'Understanding',
-          diagramSvg: qPkg.diagramSvg || null,
-          expectedKeywords: qPkg.expectedKeywords || [],
-          semanticFingerprint: qPkg.semanticFingerprint || null,
-          sourceReference: qPkg.sourceReference || null,
-          marks: Math.round(totalMarks / questionCount)
+        if (data.requireVerifiedKnowledge && !acq.adequateKnowledge) {
+          throw new Error(`INSUFFICIENT_TOPIC_KNOWLEDGE: ${acq.message}`);
+        }
+
+        if (!docContext && acq.adequateKnowledge && Array.isArray(acq.knowledge?.passages) && acq.knowledge.passages.length > 0) {
+          docContext = acq.knowledge.passages.map(p => `[${p.sourceFile}, p.${p.pageNumber || 1}] ${p.text}`).join('\n\n');
+          docVersion = acq.knowledge.knowledgeVersion || 'kb_indexed';
+        }
+
+        // Question package: validate provided questions or synthesize cleanly within bounded latency
+        setJobProgress('Generating questions...');
+        const formats = Array.isArray(data.questionFormats) && data.questionFormats.length > 0
+          ? data.questionFormats
+          : (data.type ? [data.type] : ['mcq', 'descriptive']);
+        const isBiotechSubj = /biotech|bio/i.test(subject);
+        const acquiredConceptObjs = acq.adequateKnowledge && Array.isArray(acq.knowledge?.concepts) ? acq.knowledge.concepts : [];
+        let conceptsList = Array.isArray(data.concepts) && data.concepts.length > 0
+          ? data.concepts
+          : (data.concept ? [data.concept] : (acquiredConceptObjs.length > 0 ? acquiredConceptObjs.map(c => c.name) : [topic]));
+        if (!isBiotechSubj) {
+          conceptsList = conceptsList.filter(c => !/oxygen transfer|bioreactor|kla|fermentation|culture broth|sterilization/i.test(c));
+          if (conceptsList.length === 0) conceptsList = [topic];
+        }
+
+        const normalizeCandidateQuestion = (rawQ, idx, targetPlan = null) => {
+          const isMcqQ = (rawQ.type || (formats[idx % formats.length])) === 'mcq';
+          let opts = isMcqQ && Array.isArray(rawQ.options)
+            ? rawQ.options.map(o => (typeof o === 'object' && o !== null ? String(o.text ?? o.option ?? o.label ?? o.value ?? '').trim() : String(o || '').trim()))
+            : null;
+          let cIdx = isMcqQ ? (typeof rawQ.correctIndex === 'number' ? rawQ.correctIndex : 0) : undefined;
+          if (isMcqQ && Array.isArray(opts) && opts.length === 4 && rawQ.modelAnswer) {
+            const mNorm = String(rawQ.modelAnswer).trim().toLowerCase();
+            const chosenOpt = String(opts[cIdx] || '').trim().toLowerCase();
+            if (chosenOpt && mNorm !== chosenOpt) {
+              const uniqueMatch = opts
+                .map((o, i) => ({ i, oNorm: String(o || '').trim().toLowerCase() }))
+                .filter(x => x.oNorm && (mNorm === x.oNorm || (x.oNorm.length >= 2 && mNorm.startsWith(x.oNorm))));
+              if (uniqueMatch.length === 1) cIdx = uniqueMatch[0].i;
+            }
+          }
+          const qObj = {
+            id: rawQ.id || `q_${Date.now()}_${idx}_${Math.random().toString(36).substring(2, 6)}`,
+            topic: rawQ.topic || topic,
+            subject: rawQ.subject || subject,
+            concept: rawQ.concept || targetPlan?.assessmentTarget?.concept || conceptsList[idx % conceptsList.length] || topic,
+            learningObjective: rawQ.learningObjective || targetPlan?.assessmentTarget?.learningObjective || '',
+            assessmentTarget: rawQ.assessmentTarget || targetPlan?.assessmentTarget || null,
+            type: rawQ.type || (formats[idx % formats.length] === 'descriptive' ? 'text' : formats[idx % formats.length]),
+            format: rawQ.format || 'Theory',
+            questionText: rawQ.questionText,
+            options: opts,
+            correctIndex: cIdx,
+            modelAnswer: rawQ.modelAnswer || (isMcqQ && Array.isArray(opts) ? opts[cIdx] : rawQ.explanation) || '',
+            explanation: rawQ.explanation || rawQ.modelAnswer || '',
+            hints: Array.isArray(rawQ.hints) ? rawQ.hints.filter(Boolean) : [],
+            bloomLevel: rawQ.bloomLevel || 'Understanding',
+            diagramSvg: rawQ.diagramSvg || null,
+            rubric: rawQ.rubric || null,
+            expectedKeywords: Array.isArray(rawQ.expectedKeywords) ? rawQ.expectedKeywords : [],
+            semanticFingerprint: rawQ.semanticFingerprint || null,
+            sourceReference: rawQ.sourceReference || null,
+            marks: 0
+          };
+          const hCheck = checkHintSpecificityAndConsistency(qObj, { subject, topic, assessmentTarget: qObj.assessmentTarget }, { strict: true });
+          const hasHintLeak = isMcqQ && Array.isArray(opts) && opts[cIdx] && String(opts[cIdx]).trim().length > 5 &&
+            qObj.hints.some(h => String(h).toLowerCase().includes(String(opts[cIdx]).trim().toLowerCase()));
+          if (!hCheck.passed || hasHintLeak) {
+            qObj.hints = deriveQuestionSpecificHints(qObj, { assessmentTarget: qObj.assessmentTarget, actualConcept: qObj.concept });
+          }
+          return qObj;
         };
 
-        const val = ValidateQuestion(qObj, { subjectName: qObj.subject, topic: qObj.topic, concept: qObj.concept });
-        if (!val.valid) {
-          throw new Error(`Generated question failed validation gate: ${(val.errors || []).join(', ')}`);
-        }
-        const dupRes = duplicateDetector.checkDuplicate(qObj, generated, {
-          subject: qObj.subject,
-          topic: qObj.topic,
-          concept: qObj.concept
-        });
-        if (!dupRes.isDuplicate) {
+        let questions = [];
+        const seenFingerprints = new Set();
+        const seenQuestionIds = new Set();
+
+        const resolvedSubtopicsForVal = acq.knowledge?.subtopics || acq.knowledge?.knowledgeDimensions?.subtopics || conceptsList;
+        const kbKeywordsForVal = acq.knowledge?.knowledgeDimensions?.technicalTerminology || [];
+
+        const tryAcceptCandidate = (qObj) => {
+          const val = ValidateQuestion(qObj, { subjectName: qObj.subject, topic: qObj.topic, concept: qObj.concept });
+          if (!val.valid) return { ok: false, reason: (val.errors || val.reasons || []).join(', ') };
+          const outVal = outputValidator.validate(qObj, {
+            subject: qObj.subject,
+            topic: qObj.topic,
+            subtopics: resolvedSubtopicsForVal,
+            knowledgeKeywords: kbKeywordsForVal,
+            assessmentTarget: qObj.assessmentTarget,
+            strictConsistency: true,
+            previouslyAskedQuestions: questions
+          });
+          if (!outVal.isValid) return { ok: false, reason: (outVal.checks?.reasons || []).join(', ') };
+          const dupRes = duplicateDetector.checkDuplicate(qObj, questions, { subject: qObj.subject, topic: qObj.topic, concept: qObj.concept });
+          if (dupRes.isDuplicate) return { ok: false, reason: dupRes.reason || 'Duplicate question' };
           duplicateDetector.recordFingerprint(qObj, { subject: qObj.subject, topic: qObj.topic, concept: qObj.concept });
           seenQuestionIds.add(qObj.id);
           if (qObj.semanticFingerprint) seenFingerprints.add(qObj.semanticFingerprint);
-          generated.push(qObj);
+          questions.push(qObj);
+          return { ok: true };
+        };
+
+        if (Array.isArray(data.questions) && data.questions.length > 0) {
+          for (let i = 0; i < data.questions.length; i++) {
+            const candidate = normalizeCandidateQuestion(data.questions[i], i, null);
+            const acc = tryAcceptCandidate(candidate);
+            if (!acc.ok) {
+              throw new Error(`Question validation failed: ${acc.reason}`);
+            }
+          }
         } else {
-          // Retry with incremented index variation so every item in the assessment stays unique
-          const retryPkg = GenerateAcademicQuestionPackage({
-            subjectName: subject,
-            topic,
-            concept,
-            questionType: qFormat,
-            difficulty: data.difficultyPolicy || 'Intermediate',
-            documentContext: docContext,
-            referencePassages: perQuestionRef,
-            index: i + 101,
-            seenQuestionIds,
-            seenFingerprints
-          });
-          if (retryPkg && retryPkg.valid) {
-            const retryObj = {
-              ...qObj,
-              id: retryPkg.id || `q_${Date.now()}_${i}_r`,
-              questionText: retryPkg.questionText,
-              options: isMcqQ ? (retryPkg.options || []) : null,
-              correctIndex: isMcqQ ? (retryPkg.correctIndex ?? 0) : undefined,
-              explanation: retryPkg.explanation,
-              hints: retryPkg.hints,
-              semanticFingerprint: retryPkg.semanticFingerprint || null
-            };
-            duplicateDetector.recordFingerprint(retryObj, { subject: retryObj.subject, topic: retryObj.topic, concept: retryObj.concept });
-            seenQuestionIds.add(retryObj.id);
-            generated.push(retryObj);
-          } else {
-            duplicateDetector.recordFingerprint(qObj, { subject: qObj.subject, topic: qObj.topic, concept: qObj.concept });
-            seenQuestionIds.add(qObj.id);
-            generated.push(qObj);
+          // Stage 1: Fast deterministic synthesis via AcademicAssessmentEngine + Document Extractor
+          let conceptPassExhausted = false;
+          for (let i = 0; i < questionCount + 16 && questions.length < questionCount; i++) {
+            const qFormat = formats[i % formats.length];
+            const rawConcept = conceptsList[i % conceptsList.length] || topic;
+            const concept = conceptPassExhausted ? '' : rawConcept;
+            const matchedAcqConcept = acquiredConceptObjs[i % Math.max(1, acquiredConceptObjs.length)] || null;
+            const perQuestionRef = matchedAcqConcept?.evidencePassages?.length > 0
+              ? matchedAcqConcept.evidencePassages
+              : (acq.knowledge?.passages?.length > 0 ? [acq.knowledge.passages[i % acq.knowledge.passages.length]] : []);
+
+            const targetPlan = await domainQuestionPlanner.buildAssessmentTarget({
+              subject,
+              topic,
+              concept: concept || topic,
+              learningObjective: matchedAcqConcept?.learningObjective || '',
+              difficulty: data.difficultyPolicy || 'Intermediate',
+              questionFormat: qFormat,
+              documentContext: docContext,
+              referenceEvidence: perQuestionRef,
+              facultyId: facultyUser?.username || 'FACULTY_DEFAULT',
+              index: i,
+              useOllamaDiscovery: false
+            });
+
+            const qPkg = GenerateAcademicQuestionPackage({
+              subjectName: subject,
+              topic,
+              concept: concept ? (targetPlan.assessmentTarget?.concept || concept) : '',
+              learningObjective: targetPlan.assessmentTarget?.learningObjective || matchedAcqConcept?.learningObjective || '',
+              questionType: qFormat,
+              difficulty: data.difficultyPolicy || 'Intermediate',
+              documentContext: docContext,
+              referencePassages: perQuestionRef,
+              index: i + 1,
+              seenQuestionIds,
+              seenFingerprints
+            });
+
+            let added = false;
+            if (qPkg && qPkg.valid && qPkg.questionText) {
+              if (qPkg.id) seenQuestionIds.add(qPkg.id);
+              added = tryAcceptCandidate(normalizeCandidateQuestion(qPkg, i, targetPlan)).ok;
+            }
+            if (!added && !conceptPassExhausted) {
+              conceptPassExhausted = true;
+            }
+          }
+
+          // Extract additional document-grounded questions if passages exist and more items are needed
+          if (questions.length < questionCount && docContext && docContext.length >= 60) {
+            const docQs = generateQuestionsFromDocument(docContext, topic, questionCount - questions.length + 2);
+            for (let dIdx = 0; dIdx < docQs.length && questions.length < questionCount; dIdx++) {
+              tryAcceptCandidate(normalizeCandidateQuestion({ ...docQs[dIdx], subject, topic }, questions.length, null));
+            }
+          }
+
+          // Stage 2: Bounded batch Ollama generation for remaining unfamiliar-topic slots (hard 30s AI budget!)
+          if (questions.length < questionCount && data.useOllama !== false) {
+            const aiDeadlineMs = Date.now() + 30000;
+            for (let round = 0; round < 3 && questions.length < questionCount && Date.now() < aiDeadlineMs; round++) {
+              const rawBatch = await this._generateOllamaBatchForPublish({
+                subject,
+                topic,
+                concepts: conceptsList,
+                neededCount: questionCount - questions.length,
+                questionFormats: formats,
+                difficulty: data.difficultyPolicy || 'Intermediate',
+                docContext,
+                existingQuestions: questions,
+                deadlineMs: aiDeadlineMs
+              });
+              if (!Array.isArray(rawBatch) || rawBatch.length === 0) break;
+              for (let bIdx = 0; bIdx < rawBatch.length && questions.length < questionCount; bIdx++) {
+                tryAcceptCandidate(normalizeCandidateQuestion(rawBatch[bIdx], questions.length, null));
+              }
+            }
           }
         }
-      }
-      questions = generated;
-    }
 
-    const id = data.id || `asg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    const nowIso = new Date().toISOString();
-
-    const resolvedSubjectId = data.subjectId || subject.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
-    const cacheKey = `${resolvedSubjectId}::${topic.toLowerCase()}::${(Array.isArray(data.concepts) ? data.concepts.join('|') : topic).toLowerCase()}::v1::${docVersion}`;
-
-    const assessment = {
-      id,
-      version: 1,
-      cacheKey,
-      docVersion,
-      title,
-      subject,
-      subjectId: resolvedSubjectId,
-      topic,
-      concepts: Array.isArray(data.concepts) && data.concepts.length > 0 ? data.concepts : [topic],
-      department,
-      classYear,
-      targetSections,
-      semester,
-      academicYear,
-      instructions: data.instructions || `Formal Oral Viva Examination on ${topic}. Complete all questions within the allocated time. Progressive hints are available.`,
-      durationMinutes,
-      totalMarks,
-      questionCount: questions.length,
-      questionFormats: data.questionFormats || ['mcq', 'descriptive'],
-      difficultyPolicy: data.difficultyPolicy || 'Adaptive (Bloom Dynamic Scale)',
-      bloomLevels: data.bloomLevels || ['Remembering', 'Understanding', 'Application', 'Analysis'],
-      scheduledStartTime: data.scheduledStartTime || nowIso,
-      scheduledEndTime: data.scheduledEndTime || new Date(Date.now() + 86400000).toISOString(),
-      attemptLimit: data.attemptLimit || 1,
-      allowLateEntry: Boolean(data.allowLateEntry),
-      allowProgressiveHints,
-      answerDisclosurePolicy,
-      requireCameraMonitoring: Boolean(data.requireCameraMonitoring),
-      requireFullscreen: Boolean(data.requireFullscreen),
-      allowFollowUpOral: data.allowFollowUpOral !== false,
-      perStudentVariantMode: data.perStudentVariantMode !== false,
-      integrityLimitationsNotice: 'Automated browser signals (visibility change, window blur, fullscreen exit, clipboard, optional camera permission) are advisory audit telemetry only and cannot detect external devices or prove misconduct.',
-      status,
-      facultyId: facultyUser?.username || facultyUser?.regNo || 'faculty',
-      facultyName: facultyUser?.name || 'Faculty In-Charge',
-      documentContext: docContext,
-      uploadedFileName: data.uploadedFileName || '',
-      questions,
-      versions: {
-        1: {
-          questions: JSON.parse(JSON.stringify(questions)),
-          updatedAt: nowIso,
-          versionNotes: 'Initial published version'
+        // Prevent publishing an empty or incomplete question set
+        setJobProgress('Validating questions and marks...');
+        if (questions.length === 0) {
+          throw new Error(`INSUFFICIENT_TOPIC_KNOWLEDGE: Unable to generate validated questions for "${subject} -> ${topic}". Upload a course document or verify local Ollama service is active.`);
         }
-      },
-      createdAt: nowIso,
-      updatedAt: nowIso
+        if (questions.length < questionCount) {
+          throw new Error(`INCOMPLETE_QUESTION_SET: Generated ${questions.length} of ${questionCount} requested validated questions for "${subject} -> ${topic}". Upload richer reference documents or lower the question count to ${questions.length} and retry.`);
+        }
+
+        // Exact integer mark distribution so sum(q.marks) === totalMarks strictly
+        const baseMark = Math.floor(totalMarks / questions.length);
+        let assignedSum = 0;
+        questions = questions.map((q, idx) => {
+          const isLast = idx === questions.length - 1;
+          const qMarks = isLast ? (totalMarks - assignedSum) : baseMark;
+          assignedSum += qMarks;
+          return { ...q, marks: qMarks };
+        });
+
+        const marksSum = questions.reduce((acc, q) => acc + Number(q.marks || 0), 0);
+        if (marksSum !== totalMarks) {
+          throw new Error(`MARKS_VALIDATION_FAILED: Allocated marks (${marksSum}) do not match Total Marks (${totalMarks}).`);
+        }
+
+        setJobProgress('Saving assessment...');
+        const id = data.id || `asg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+        const nowIso = new Date().toISOString();
+        const resolvedSubjectId = data.subjectId || subject.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+        const cacheKey = `${resolvedSubjectId}::${topic.toLowerCase()}::${(Array.isArray(data.concepts) ? data.concepts.join('|') : topic).toLowerCase()}::v1::${docVersion}`;
+
+        const assessment = {
+          id,
+          version: 1,
+          cacheKey,
+          docVersion,
+          clientRequestId: requestId || undefined,
+          title,
+          subject,
+          subjectId: resolvedSubjectId,
+          topic,
+          concepts: conceptsList,
+          department,
+          classYear,
+          targetSections,
+          semester,
+          academicYear,
+          instructions: data.instructions || `Formal Oral Viva Examination on ${topic}. Complete all questions within the allocated time. Progressive hints are available.`,
+          durationMinutes,
+          totalMarks,
+          questionCount: questions.length,
+          questionFormats: formats,
+          difficultyPolicy: data.difficultyPolicy || 'Adaptive (Bloom Dynamic Scale)',
+          bloomLevels: data.bloomLevels || ['Remembering', 'Understanding', 'Application', 'Analysis'],
+          scheduledStartTime: data.scheduledStartTime || nowIso,
+          scheduledEndTime: data.scheduledEndTime || new Date(Date.now() + 86400000).toISOString(),
+          attemptLimit,
+          allowLateEntry: Boolean(data.allowLateEntry),
+          allowProgressiveHints,
+          answerDisclosurePolicy,
+          requireCameraMonitoring: Boolean(data.requireCameraMonitoring),
+          requireFullscreen: Boolean(data.requireFullscreen),
+          allowFollowUpOral: data.allowFollowUpOral !== false,
+          perStudentVariantMode: data.perStudentVariantMode !== false,
+          integrityLimitationsNotice: 'Automated browser signals (visibility change, window blur, fullscreen exit, clipboard, optional camera permission) are advisory audit telemetry only and cannot detect external devices or prove misconduct.',
+          status: targetStatus,
+          facultyId: facultyUser?.username || facultyUser?.regNo || 'faculty',
+          facultyName: facultyUser?.name || 'Faculty In-Charge',
+          documentContext: docContext,
+          uploadedFileName: data.uploadedFileName || '',
+          questions,
+          versions: {
+            1: {
+              questions: JSON.parse(JSON.stringify(questions)),
+              updatedAt: nowIso,
+              versionNotes: 'Initial published version'
+            }
+          },
+          createdAt: nowIso,
+          updatedAt: nowIso
+        };
+
+        // Atomic write with rollback on failure
+        setJobProgress('Publishing assessment...');
+        const previousSnapshot = this.assessments[id];
+        this.assessments[id] = assessment;
+        try {
+          this.saveAssessments();
+        } catch (dbErr) {
+          if (previousSnapshot === undefined) {
+            delete this.assessments[id];
+          } else {
+            this.assessments[id] = previousSnapshot;
+          }
+          throw dbErr;
+        }
+
+        if (requestId) {
+          this.idempotencyCache.set(requestId, assessment);
+          setJobProgress('Assessment published successfully!', targetStatus, { assessmentId: id, assessment });
+        }
+        return assessment;
+      } catch (err) {
+        if (requestId) {
+          setJobProgress(err.message || 'Publish failed', 'failed', { error: err.message });
+        }
+        throw err;
+      }
     };
 
-    this.assessments[id] = assessment;
-    this.saveAssessments();
-    return assessment;
+    const publishPromise = runPublish();
+    if (requestId) {
+      this.publishJobs.set(requestId, {
+        requestId,
+        status: 'publishing',
+        stage: 'Validating assessment...',
+        startedAt: new Date().toISOString(),
+        promise: publishPromise
+      });
+    }
+    return publishPromise;
   }
 
   /**

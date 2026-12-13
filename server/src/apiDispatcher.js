@@ -983,13 +983,61 @@ Return STRICT JSON:
   }
 
   // 11. STAFF ASSESSMENT CREATION, COHORT ENFORCEMENT & LIVE SESSIONS
+  if (pathname === '/api/assessments/publish-status' && method === 'GET') {
+    const requestId = headers['x-request-id'] || (body?.requestId) || '';
+    const job = assessmentManager.getPublishJobStatus(requestId);
+    if (!job) {
+      return { status: 404, body: { success: false, status: 'not_found', message: 'No publish job found for requestId.' } };
+    }
+    return {
+      status: 200,
+      body: {
+        success: job.status !== 'failed',
+        status: job.status,
+        stage: job.stage,
+        assessmentId: job.assessmentId || null,
+        assessment: job.assessment ? assessmentManager.sanitizeAssessmentForFaculty?.(job.assessment) || job.assessment : null,
+        error: job.error || null
+      }
+    };
+  }
+
   if (pathname === '/api/assessments/create' && method === 'POST') {
+    if (session && session.role && session.role.toLowerCase() === 'student') {
+      return {
+        status: 403,
+        body: {
+          success: false,
+          status: 'failed',
+          message: 'Forbidden: Only authorized academic staff can create or publish assessments.',
+          error: 'Forbidden: Only authorized academic staff can create or publish assessments.'
+        }
+      };
+    }
     const faculty = session || body.facultyUser || { role: 'faculty', username: 'faculty' };
     try {
       const created = await assessmentManager.createAssessment(body, faculty);
-      return { status: 200, body: { success: true, assessment: created } };
+      return {
+        status: 200,
+        body: {
+          success: true,
+          message: 'Assessment published successfully',
+          assessmentId: created.id,
+          status: created.status || 'published',
+          assessment: created
+        }
+      };
     } catch (err) {
-      return { status: 400, body: { success: false, error: err.message } };
+      const msg = err?.message || 'Failed to publish assessment.';
+      return {
+        status: msg.startsWith('DATABASE_PERSISTENCE_FAILED') ? 500 : 400,
+        body: {
+          success: false,
+          status: 'failed',
+          message: msg,
+          error: msg
+        }
+      };
     }
   }
 
