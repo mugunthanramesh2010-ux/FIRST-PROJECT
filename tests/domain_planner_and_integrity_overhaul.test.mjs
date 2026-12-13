@@ -12,6 +12,14 @@ import { domainQuestionPlanner } from '../server/src/ai/domainQuestionPlanner.js
 import { outputValidator } from '../server/src/ai/outputValidator.js';
 import { questionGenerator } from '../server/src/ai/questionGenerator.js';
 import { assessmentManager } from '../server/src/services/assessmentManager.js';
+import {
+  KNOWLEDGE_STATES,
+  resolveKnowledgeState,
+  provenanceDescription,
+  generationTrace
+} from '../server/src/ai/generationTrace.js';
+import fs from 'node:fs';
+import path from 'node:path';
 
 async function runTests() {
   console.log('Running Domain Planner, Specificity Gate, Document Extraction & Integrity Overhaul Tests...');
@@ -239,6 +247,42 @@ Static timing closure in a 6-input LUT architecture requires keeping combination
     hints: ['a', 'b', 'c', 'd']
   }, { subject: 'Academic Discipline', topic: 'Syllabus Topic' });
   assert.equal(phOutVal.isValid, false, 'OutputValidator MUST reject placeholder metadata & fallback stem');
+
+  // 7. Knowledge States, Provenance & GenerationTrace Persistence Check
+  assert.equal(
+    resolveKnowledgeState({ sourceType: 'verified_document', hasUploadedDoc: true, isValid: true }),
+    KNOWLEDGE_STATES.UPLOADED_DOCUMENT
+  );
+  assert.equal(
+    resolveKnowledgeState({ sourceType: 'curriculum_registry', isValid: true }),
+    KNOWLEDGE_STATES.LOCALLY_VERIFIED
+  );
+  assert.equal(
+    resolveKnowledgeState({ sourceType: 'persisted_knowledge_base', hasVerifiedKb: true, isValid: true }),
+    KNOWLEDGE_STATES.PREVIOUSLY_VERIFIED_LOCAL
+  );
+  assert.equal(
+    resolveKnowledgeState({ sourceType: 'edge_ai', isValid: true }),
+    KNOWLEDGE_STATES.LOCAL_MODEL_INFERRED
+  );
+  assert.equal(
+    resolveKnowledgeState({ sourceType: 'verified_document', isValid: false }),
+    KNOWLEDGE_STATES.INSUFFICIENT_KNOWLEDGE
+  );
+  assert.ok(provenanceDescription(KNOWLEDGE_STATES.LOCAL_MODEL_INFERRED).includes('not externally verified'));
+
+  const traceRec = generationTrace.record({
+    subject: 'VLSI',
+    topic: 'CMOS Inverter',
+    knowledgeState: KNOWLEDGE_STATES.LOCALLY_VERIFIED,
+    conceptIds: ['cmos_inverter'],
+    model: 'llama3.2:latest',
+    acceptedCount: 1
+  });
+  assert.equal(traceRec.subject, 'VLSI');
+  assert.equal(traceRec.model, 'llama3.2:latest');
+  const tracePath = path.resolve(process.cwd(), 'Viva_Records', 'Traces', 'generation_traces.jsonl');
+  assert.equal(fs.existsSync(tracePath), true, 'generation_traces.jsonl must be persisted');
 
   console.log('ALL Domain Planner, Specificity Gate, Document Extraction & Integrity Overhaul Tests PASSED!');
 }

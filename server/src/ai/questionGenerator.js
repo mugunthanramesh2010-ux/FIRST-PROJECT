@@ -12,6 +12,7 @@ import { multiModelOrchestrator } from './orchestrator/multiModelOrchestrator.js
 import { duplicateDetector } from './duplicateDetector.js';
 import { dynamicKnowledgeBase } from './dynamicKnowledgeBase.js';
 import { domainQuestionPlanner } from './domainQuestionPlanner.js';
+import { generationTrace, resolveKnowledgeState, provenanceDescription } from './generationTrace.js';
 
 export class QuestionGenerator {
   /**
@@ -152,6 +153,7 @@ Return STRICT JSON:
       : TASK_TYPES.FAST_QUESTION;
 
     for (let attempt = 1; attempt <= 2; attempt++) {
+      const genStart = Date.now();
       const res = await modelRouter.executeTask(taskKey, prompt, { questionType });
 
       if (res.success && res.data && res.data.questionText) {
@@ -165,6 +167,12 @@ Return STRICT JSON:
         qData.subject = subject;
         qData.referenceEvidence = referenceEvidence;
         qData.sourceType = referenceEvidence.length > 0 ? 'reference_grounded' : 'domain_model_grounded';
+        qData.knowledgeState = resolveKnowledgeState({
+          sourceType: qData.sourceType,
+          hasUploadedDoc: referenceEvidence.length > 0,
+          hasVerifiedKb: Boolean(kbEntry)
+        });
+        qData.provenanceLabel = provenanceDescription(qData.knowledgeState);
         qData.telemetry = res.telemetry;
 
         const validation = outputValidator.validate(qData, {
@@ -175,6 +183,20 @@ Return STRICT JSON:
         });
         if (validation.isValid) {
           duplicateDetector.recordFingerprint(validation.sanitizedQuestion, context);
+          generationTrace.record({
+            subject,
+            topic,
+            knowledgeState: qData.knowledgeState,
+            retrievedDocumentIds: referenceEvidence.map(p => p.documentId || p.sourceFile).filter(Boolean),
+            conceptIds: [qData.concept],
+            learningObjectives: [qData.learningObjective],
+            questionFormats: [questionType],
+            model: res.telemetry?.model || 'llama3.2:latest',
+            durationMs: Date.now() - genStart,
+            rejectedCount: attempt - 1,
+            acceptedCount: 1,
+            acceptedQuestionIds: [qData.id]
+          });
           return validation.sanitizedQuestion;
         }
       }

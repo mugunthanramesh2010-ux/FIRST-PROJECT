@@ -67,10 +67,8 @@ export async function checkOllamaAvailability() {
 export async function generateQuestionsWithAI(topic, options = {}) {
   const {
     count = 10,
-    provider = 'auto', // 'auto' | 'ollama' | 'openai'
+    provider = 'ollama', // Local Edge AI only ('ollama' / offline)
     model = null,
-    apiKey = null,
-    apiBaseUrl = 'https://api.openai.com/v1',
     documentContext = '',
     bloomLevel = 'Adaptive',
     facultyInstructions = '',

@@ -28,6 +28,7 @@ import { adaptiveStudentIntelligence } from './ai/adaptiveStudentIntelligence.js
 import { selfLearningService } from './services/selfLearningService.js';
 import { dynamicKnowledgeBase } from './ai/dynamicKnowledgeBase.js';
 import { domainQuestionPlanner } from './ai/domainQuestionPlanner.js';
+import { generationTrace, resolveKnowledgeState, provenanceDescription } from './ai/generationTrace.js';
 import { GenerateAcademicQuestionPackage } from '../../src/services/academicAssessmentEngine.js';
 
 export async function handleApiRequest(pathname, method, body, headers = {}) {
@@ -534,6 +535,7 @@ export async function handleApiRequest(pathname, method, body, headers = {}) {
 
   // 9. UNIFIED AI QUESTION GENERATION (/api/ai/generate proxy — Single Model + Knowledge Grounded + Validated)
   if (pathname === '/api/ai/generate' && method === 'POST') {
+    const genReqStart = Date.now();
     const { topic = 'Core Principles', count = 5, subject, documentContext = '', strictDocumentOnly = false, conceptId = '', concept = '', previousQuestions = [] } = body;
     const targetCount = Math.min(50, Math.max(1, parseInt(count, 10) || 5));
     const cleanTopic = (topic || subject || 'Core Principles').trim();
@@ -797,13 +799,43 @@ Return STRICT JSON:
     }
 
     const insufficientDiversity = validatedQuestions.length < targetCount;
-    const finalQuestions = validatedQuestions.slice(0, targetCount);
+    const finalQuestions = validatedQuestions.slice(0, targetCount).map(q => {
+      const kState = resolveKnowledgeState({
+        sourceType: q.sourceType,
+        hasUploadedDoc: hasRealDocument,
+        hasVerifiedKb: Boolean(acq.adequateKnowledge && acq.sourceType === 'persisted_knowledge_base')
+      });
+      return {
+        ...q,
+        knowledgeState: kState,
+        provenanceLabel: provenanceDescription(kState)
+      };
+    });
+
+    generationTrace.record({
+      subject: cleanSubject,
+      topic: cleanTopic,
+      knowledgeState: finalQuestions[0]?.knowledgeState || 'insufficient_knowledge',
+      retrievedDocumentIds: (acq.knowledge?.sourceDocuments || []).filter(Boolean),
+      retrievedSections: resolvedSubtopics,
+      conceptIds: finalQuestions.map(q => q.concept).filter(Boolean),
+      learningObjectives: finalQuestions.map(q => q.learningObjective).filter(Boolean),
+      questionFormats: finalQuestions.map(q => q.format || q.type).filter(Boolean),
+      model: localModel,
+      durationMs: Date.now() - genReqStart,
+      rejectedCount: rejectedGeneric.length,
+      acceptedCount: finalQuestions.length,
+      failureReason: finalQuestions.length === 0 ? 'insufficient_knowledge_or_validation_rejected' : null,
+      acceptedQuestionIds: finalQuestions.map(q => q.id).filter(Boolean)
+    });
+
     return {
       status: 200,
       body: {
         success: finalQuestions.length > 0,
         provider: finalQuestions.some(q => q.sourceType === 'ollama_single_validated') ? 'ollama_single_validated' : 'offline_ontology',
         model: localModel,
+        knowledgeState: finalQuestions[0]?.knowledgeState || 'insufficient_knowledge',
         resolvedSubtopics,
         rejectedCount: rejectedGeneric.length,
         insufficientDiversity,
