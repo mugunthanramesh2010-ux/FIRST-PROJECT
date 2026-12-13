@@ -114,6 +114,7 @@ export default function App() {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(typeof window !== 'undefined' ? window.innerWidth < 1024 : false);
   const [activeAssignmentMode, setActiveAssignmentMode] = useState('Mixed');
   const [activeAssignmentId, setActiveAssignmentId] = useState(null); // Locked after single attempt for faculty; null for unlimited self-learning
+  const [activeAttemptId, setActiveAttemptId] = useState(null);
 
   // Modals state
   const [reportModalOpen, setReportModalOpen] = useState(false);
@@ -193,6 +194,7 @@ export default function App() {
   // Topic & Subject Selection (Any Subject, 1 to 100 Questions, Assigned Mode)
   const handleTopicSelected = (newModel, subjectName = '', totalMarks = 100, mode = 'Mixed', assignmentId = null) => {
     setActiveAssignmentId(assignmentId || null);
+    setActiveAttemptId(newModel?.attemptId || null);
     const authSubject = subjectName || newModel?.subject || newModel?.domain || 'Academic Discipline';
     const authTopic = newModel?.topic || newModel?.title || 'Core Topic';
 
@@ -428,6 +430,27 @@ export default function App() {
     };
 
     setSessionQuestionHistory(prev => [...prev, historyItem]);
+
+    if (activeAttemptId && currentQ?.id) {
+      fetch('/api/assessments/autosave', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          attemptId: activeAttemptId,
+          studentUser: {
+            username: currentUser?.regNo || currentUser?.username || 'student_a',
+            regNo: currentUser?.regNo || currentUser?.username || '22ECE042'
+          },
+          answer: {
+            questionId: currentQ.id,
+            answer: typeof answer === 'string' ? answer : undefined,
+            selectedOption: typeof answer === 'number' ? answer : undefined,
+            hintsUsed: activeHintLevel,
+            timeSpentSec: timeSpentSecs || 25
+          }
+        })
+      }).catch(() => {});
+    }
 
     if (currentUser) {
       try {
@@ -676,7 +699,20 @@ export default function App() {
       } catch (err) {}
     }
 
-    // If this was a faculty assignment, permanently lock it from re-taking!
+    // If this was a faculty assignment, permanently lock it from re-taking and submit authoritative attempt!
+    if (activeAttemptId) {
+      fetch('/api/assessments/submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          attemptId: activeAttemptId,
+          studentUser: {
+            username: currentUser?.regNo || currentUser?.username || 'student_a',
+            regNo: currentUser?.regNo || currentUser?.username || '22ECE042'
+          }
+        })
+      }).catch(() => {});
+    }
     if (activeAssignmentId && currentUser?.regNo) {
       markAssignmentCompleted(activeAssignmentId, currentUser.regNo, sessionRecord);
     }
@@ -826,12 +862,56 @@ export default function App() {
                   {activeTab === 'my-assignments' && (
                     <MyAssignmentsPage
                       currentUser={currentUser}
-                      onStartAssignment={(topic, count, assignmentItem) => {
+                      onStartAssignment={async (topic, count, assignmentItem) => {
                         const targetCount = count && count >= 1 && count <= 100 ? count : 10;
                         const subject = assignmentItem?.subject || assignmentItem?.assignmentName || topic;
                         const marks = assignmentItem?.marks || assignmentItem?.totalMarks || 100;
                         const mode = assignmentItem?.mode || 'Mixed';
                         const assignmentId = assignmentItem?.id || null;
+
+                        if (assignmentId && String(assignmentId).startsWith('asg_')) {
+                          try {
+                            const startRes = await fetch('/api/assessments/start', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({
+                                assessmentId: assignmentId,
+                                studentUser: {
+                                  username: currentUser?.regNo || currentUser?.username || 'student_a',
+                                  name: currentUser?.fullName || currentUser?.name || 'Student',
+                                  regNo: currentUser?.regNo || '22ECE042',
+                                  year: currentUser?.year || 'III',
+                                  section: currentUser?.section || 'A',
+                                  department: currentUser?.department || 'All'
+                                }
+                              })
+                            });
+                            const startData = await startRes.json();
+                            if (startData?.success && startData.attempt) {
+                              const att = startData.attempt;
+                              const serverModel = {
+                                title: att.assessmentTitle || topic,
+                                subject: att.subject || subject,
+                                topic: att.topic || topic,
+                                domain: att.subject || subject,
+                                attemptId: att.attemptId,
+                                integrityConfig: att.integrityConfig || null,
+                                documentContext: assignmentItem?.documentContext || '',
+                                questions: (att.questions || []).map(q => ({
+                                  ...q,
+                                  attemptId: att.attemptId,
+                                  studentId: currentUser?.regNo || currentUser?.username || 'student_a',
+                                  integrityConfig: att.integrityConfig || null
+                                }))
+                              };
+                              handleTopicSelected(serverModel, att.subject || subject, marks, mode, assignmentId);
+                              return;
+                            }
+                          } catch (err) {
+                            // Fall through to local offline topic synthesis if server unreachable
+                          }
+                        }
+
                         const model = generateUniversalTopicModel(topic, subject, targetCount, assignmentItem?.documentContext || '');
                         model.documentContext = assignmentItem?.documentContext || '';
                         handleTopicSelected(model, subject, marks, mode, assignmentId);

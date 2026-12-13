@@ -113,17 +113,44 @@ export default function QuestionPage({
   }, [questionIndex, question, hasValidOptions]);
   const [behaviorEngine] = useState(() => new BehavioralEngine());
   const timerRef = useRef(null);
+  const cameraStreamRef = useRef(null);
+  const [cameraStatus, setCameraStatus] = useState(() => (
+    question?.integrityConfig?.requireCameraMonitoring ? 'pending_permission' : 'optional_off'
+  ));
 
   // Send audited integrity observation to backend
-  const logIntegrityObservation = (type, details) => {
+  const logIntegrityObservation = (type, details, extra = {}) => {
     fetch('/api/assessments/integrity-observation', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         attemptId: question?.attemptId || 'active_attempt',
-        observation: { type, details, timestamp: Date.now() }
+        studentId: question?.studentId,
+        observation: { type, details, ...extra, timestamp: Date.now() }
       })
     }).catch(() => {});
+  };
+
+  const requestCameraCheck = async () => {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setCameraStatus('unavailable');
+      logIntegrityObservation('camera_status', 'Camera API unavailable in this browser.', { cameraStatus: 'unavailable' });
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      if (cameraStreamRef.current) {
+        cameraStreamRef.current.getTracks().forEach(t => t.stop());
+      }
+      cameraStreamRef.current = stream;
+      setCameraStatus('active');
+      logIntegrityObservation('camera_status', 'Explicit browser camera monitoring permission granted.', { cameraStatus: 'active' });
+    } catch (err) {
+      const denied = err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError';
+      const next = denied ? 'denied' : 'unavailable';
+      setCameraStatus(next);
+      logIntegrityObservation('camera_status', `Camera permission status: ${next}`, { cameraStatus: next });
+    }
   };
 
   // ASSESSMENT INTEGRITY: Audited event listeners for tab switch, blur, copy, paste
@@ -168,8 +195,15 @@ export default function QuestionPage({
       }
     };
 
+    const handleFullscreenChange = () => {
+      if (!document.fullscreenElement) {
+        logIntegrityObservation('fullscreen_exit', 'Exited fullscreen mode during assessment');
+      }
+    };
+
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('blur', handleBlur);
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
     document.addEventListener('copy', handleCopy);
     document.addEventListener('paste', handlePaste);
     window.addEventListener('keydown', handleGlobalKeyDown);
@@ -177,9 +211,13 @@ export default function QuestionPage({
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('blur', handleBlur);
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
       document.removeEventListener('copy', handleCopy);
       document.removeEventListener('paste', handlePaste);
       window.removeEventListener('keydown', handleGlobalKeyDown);
+      if (cameraStreamRef.current) {
+        cameraStreamRef.current.getTracks().forEach(t => t.stop());
+      }
     };
   }, []);
 
@@ -370,6 +408,33 @@ export default function QuestionPage({
                 <span className="text-[11px] text-[#718096] block">Cadence baseline</span>
               </div>
 
+            </div>
+
+            {/* Security Guarantee & Transparent Camera/Telemetry Policy Box */}
+            <div className="p-4 rounded-2xl bg-[#FFFDF8] border border-[#E2D3A7] space-y-2 text-xs text-[#2D3748]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold">
+                  Camera Monitoring (Opt-In):{' '}
+                  <strong className={cameraStatus === 'active' ? 'text-[#2F855A]' : 'text-[#B7791F]'}>
+                    {cameraStatus === 'active' ? 'Active' :
+                     cameraStatus === 'denied' ? 'Permission Denied' :
+                     cameraStatus === 'unavailable' ? 'Unavailable' :
+                     cameraStatus === 'pending_permission' ? 'Permission Requested' : 'Optional Off'}
+                  </strong>
+                </span>
+                {cameraStatus !== 'active' && (
+                  <button
+                    type="button"
+                    onClick={requestCameraCheck}
+                    className="px-3 py-1 rounded-lg bg-[#FFF3D6] hover:bg-[#FFE8A3] text-[#8B5E34] border border-[#E2D3A7] font-bold cursor-pointer"
+                  >
+                    Grant Camera Check
+                  </button>
+                )}
+              </div>
+              <p className="text-[11px] text-[#718096]">
+                Advisory audit telemetry logs visibility switches, focus blur, fullscreen exit, clipboard actions, and opt-in camera permission status. Browser checks cannot detect external phones or prove misconduct automatically.
+              </p>
             </div>
 
             {/* Security Guarantee Box */}
