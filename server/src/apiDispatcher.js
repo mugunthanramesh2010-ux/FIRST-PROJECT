@@ -27,6 +27,7 @@ import { conceptGraphEngine } from './ai/conceptGraphEngine.js';
 import { adaptiveStudentIntelligence } from './ai/adaptiveStudentIntelligence.js';
 import { selfLearningService } from './services/selfLearningService.js';
 import { dynamicKnowledgeBase } from './ai/dynamicKnowledgeBase.js';
+import { domainQuestionPlanner } from './ai/domainQuestionPlanner.js';
 import { GenerateAcademicQuestionPackage } from '../../src/services/academicAssessmentEngine.js';
 
 export async function handleApiRequest(pathname, method, body, headers = {}) {
@@ -449,7 +450,11 @@ export async function handleApiRequest(pathname, method, body, headers = {}) {
           c.name === currentConceptName ||
           c.name.toLowerCase().includes(currentConceptName.toLowerCase()) ||
           currentConceptName.toLowerCase().includes(c.name.toLowerCase())
-        ) || concepts[0];
+        ) || (currentConceptName ? {
+          name: currentConceptName,
+          learningObjective: `Remediate and reinforce understanding of ${currentConceptName} in ${topic}`,
+          evidencePassages: acq.knowledge?.passages || []
+        } : concepts[0]);
       } else {
         // Student succeeded -> progress to next unvisited / lowest-mastery concept in the same topic
         const scored = [...concepts].sort((a, b) => {
@@ -566,10 +571,40 @@ export async function handleApiRequest(pathname, method, body, headers = {}) {
     const seenIds = new Set(priorSeed.map(q => q?.id).filter(Boolean));
     const rejectedGeneric = [];
 
+    const roundPlanBase = await domainQuestionPlanner.buildAssessmentTarget({
+      subject: cleanSubject,
+      topic: cleanTopic,
+      concept: targetConcept,
+      learningObjective: body.learningObjective || '',
+      difficulty: body.difficulty || 'Intermediate',
+      questionFormat: body.questionType || 'mcq',
+      documentContext,
+      referenceEvidence: acq.knowledge?.passages || [],
+      facultyId: session?.username || body.facultyId || 'FACULTY_DEFAULT',
+      index: 0,
+      useOllamaDiscovery: !acq.adequateKnowledge
+    });
+
     const maxOllamaRounds = Math.min(3, Math.ceil(targetCount / 2));
     for (let round = 0; round < maxOllamaRounds && validatedQuestions.length < targetCount; round++) {
       try {
         const batchSize = Math.min(2, targetCount - validatedQuestions.length);
+        const roundTargetPlan = round === 0
+          ? roundPlanBase
+          : await domainQuestionPlanner.buildAssessmentTarget({
+              subject: cleanSubject,
+              topic: cleanTopic,
+              concept: targetConcept,
+              learningObjective: body.learningObjective || '',
+              difficulty: body.difficulty || 'Intermediate',
+              questionFormat: body.questionType || 'mcq',
+              documentContext,
+              referenceEvidence: acq.knowledge?.passages || [],
+              facultyId: session?.username || body.facultyId || 'FACULTY_DEFAULT',
+              index: round,
+              useOllamaDiscovery: false
+            });
+        const roundTarget = roundTargetPlan.assessmentTarget;
         const roundSubtopicHint = resolvedSubtopics.length > 0
           ? resolvedSubtopics.slice((round * 2) % resolvedSubtopics.length).concat(resolvedSubtopics).slice(0, 4).join(', ')
           : '';
@@ -578,6 +613,13 @@ export async function handleApiRequest(pathname, method, body, headers = {}) {
         const alreadyAsked = [...priorSeed, ...validatedQuestions];
 
         const prompt = `You are a distinguished university oral viva examiner in "${cleanSubject}" on topic "${cleanTopic}"${targetConcept !== cleanTopic ? ` (focus concept: "${targetConcept}")` : ''}.
+DOMAIN REASONING PROFILE (${roundTargetPlan.domainStructure?.domain || cleanSubject}): ${(roundTargetPlan.domainStructure?.dimensions || []).join(', ')}
+ASSESSMENT TARGET:
+- Concept: ${roundTarget.concept}
+- Learning Objective: ${roundTarget.learningObjective}
+- Required Reasoning Operation: ${roundTarget.reasoningOperation}
+- Required Domain Knowledge: ${(roundTarget.requiredKnowledge || []).slice(0, 4).join(' | ')}
+- Governing Relations / Equations: ${(roundTarget.governingRelations || []).slice(0, 3).join(' ; ')}
 ${roundSubtopicHint ? `SYLLABUS SUBTOPICS TO ASSESS ACROSS DISTINCT CONCEPTS: ${roundSubtopicHint}\n` : ''}${kbEvidence ? `AUTHORITATIVE REFERENCE PASSAGES (MUST GROUND IN THESE):\n${kbEvidence.slice(0, 1200)}\n` : ''}${alreadyAsked.length > 0 ? `DO NOT REPEAT THESE PREVIOUS QUESTIONS OR SAME CALCULATION TASKS:\n${alreadyAsked.slice(-5).map(p => `- ${p.questionText}`).join('\n')}\n` : ''}
 Generate ${batchSize} distinct, concrete academic viva questions strictly grounded in "${cleanSubject} -> ${cleanTopic}".
 MANDATORY RULES:
@@ -650,6 +692,7 @@ Return STRICT JSON:
                 topic: cleanTopic,
                 subtopics: resolvedSubtopics,
                 knowledgeKeywords: kbKeywords,
+                assessmentTarget: roundTargetPlan.assessmentTarget,
                 previouslyAskedQuestions: [...priorSeed, ...validatedQuestions]
               });
               if (!val.isValid) {
@@ -661,7 +704,11 @@ Return STRICT JSON:
                 topic: cleanTopic
               });
               if (!dup.isDuplicate) {
-                const accepted = { ...val.sanitizedQuestion, sourceType: 'ollama_single_validated' };
+                const accepted = {
+                  ...val.sanitizedQuestion,
+                  assessmentTarget: roundTargetPlan.assessmentTarget,
+                  sourceType: 'ollama_single_validated'
+                };
                 duplicateDetector.recordFingerprint(accepted, { subject: cleanSubject, topic: cleanTopic, subtopic: accepted.subtopic });
                 validatedQuestions.push(accepted);
                 seenIds.add(accepted.id);
@@ -890,7 +937,8 @@ Return STRICT JSON:
     }
     const startRes = assessmentManager.startAttempt(body.assessmentId, studentUser, {
       ip: headers['x-forwarded-for'] || '127.0.0.1',
-      userAgent: headers['user-agent'] || 'Browser'
+      userAgent: headers['user-agent'] || 'Browser',
+      cameraStatus: body.cameraStatus || undefined
     });
     return { status: startRes.status || (startRes.success ? 200 : 400), body: startRes };
   }
@@ -920,6 +968,15 @@ Return STRICT JSON:
     }
     const subRes = assessmentManager.submitAttempt(body.attemptId, studentUser, body);
     return { status: subRes.status || (subRes.success ? 200 : 400), body: subRes };
+  }
+
+  if (pathname === '/api/assessments/oral-followup' && method === 'POST') {
+    const studentUser = session || body?.studentUser || accountService.getAccount(headers['x-student-id'] || body?.studentId);
+    if (!studentUser) {
+      return { status: 401, body: { success: false, error: 'Student authentication required.' } };
+    }
+    const oralRes = assessmentManager.generateFollowUpOralPrompt(body.attemptId, studentUser);
+    return { status: oralRes.status || (oralRes.success ? 200 : 400), body: oralRes };
   }
 
   // Live Monitor Telemetry (Faculty only)

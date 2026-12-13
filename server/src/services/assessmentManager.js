@@ -10,6 +10,8 @@ import { referenceRetriever } from '../ai/referenceRetriever.js';
 import { documentProcessor } from '../ai/documentProcessor.js';
 import { dynamicKnowledgeBase } from '../ai/dynamicKnowledgeBase.js';
 import { duplicateDetector } from '../ai/duplicateDetector.js';
+import { domainQuestionPlanner } from '../ai/domainQuestionPlanner.js';
+import { questionGenerator } from '../ai/questionGenerator.js';
 
 const ASSESSMENTS_DIR = path.resolve(process.cwd(), 'Viva_Records', 'Assessments');
 const ASSESSMENTS_FILE = path.join(ASSESSMENTS_DIR, 'assessments.json');
@@ -208,11 +210,25 @@ export class AssessmentManager {
           ? matchedAcqConcept.evidencePassages
           : (acq.knowledge?.passages?.length > 0 ? [acq.knowledge.passages[i % acq.knowledge.passages.length]] : []);
 
-        const qPkg = GenerateAcademicQuestionPackage({
-          subjectName: subject,
+        const targetPlan = await domainQuestionPlanner.buildAssessmentTarget({
+          subject,
           topic,
           concept,
           learningObjective: matchedAcqConcept?.learningObjective || '',
+          difficulty: data.difficultyPolicy || 'Intermediate',
+          questionFormat: qFormat,
+          documentContext: docContext,
+          referenceEvidence: perQuestionRef,
+          facultyId: facultyUser?.username || 'FACULTY_DEFAULT',
+          index: i,
+          useOllamaDiscovery: false
+        });
+
+        let qPkg = GenerateAcademicQuestionPackage({
+          subjectName: subject,
+          topic,
+          concept: targetPlan.assessmentTarget?.concept || concept,
+          learningObjective: targetPlan.assessmentTarget?.learningObjective || matchedAcqConcept?.learningObjective || '',
           questionType: qFormat,
           difficulty: data.difficultyPolicy || 'Intermediate',
           documentContext: docContext,
@@ -221,6 +237,28 @@ export class AssessmentManager {
           seenQuestionIds,
           seenFingerprints
         });
+
+        if ((!qPkg || !qPkg.valid) && data.useOllama !== false) {
+          try {
+            const aiQ = await questionGenerator.generateQuestion({
+              facultyId: facultyUser?.username || 'FACULTY_DEFAULT',
+              subject,
+              topic,
+              conceptId: targetPlan.assessmentTarget?.concept || concept,
+              learningOutcome: targetPlan.assessmentTarget?.learningObjective || `Assess ${concept} in ${topic}`,
+              targetDifficulty: data.difficultyPolicy || 'Intermediate',
+              questionType: qFormat === 'mcq' ? 'mcq' : 'conceptual',
+              documentContext: docContext,
+              referenceEvidence: perQuestionRef,
+              previouslyAskedQuestions: generated
+            }, { useOllamaDiscovery: true });
+            if (aiQ && aiQ.questionText && aiQ.valid !== false) {
+              qPkg = { ...aiQ, valid: true };
+            }
+          } catch (e) {
+            // Fall through to structured error if AI/Ollama is also unavailable
+          }
+        }
 
         if (!qPkg || !qPkg.valid) {
           throw new Error(qPkg?.message || `Unable to generate validated question for ${subject} -> ${topic}: ${(qPkg?.validation?.errors || []).join(', ')}`);
@@ -231,14 +269,15 @@ export class AssessmentManager {
           id: qPkg.id || `q_${Date.now()}_${i}_${Math.random().toString(36).substring(2, 6)}`,
           topic: qPkg.topic || topic,
           subject: qPkg.subject || subject,
-          concept: qPkg.concept || concept,
-          learningObjective: qPkg.learningObjective || '',
+          concept: qPkg.concept || targetPlan.assessmentTarget?.concept || concept,
+          learningObjective: qPkg.learningObjective || targetPlan.assessmentTarget?.learningObjective || '',
+          assessmentTarget: qPkg.assessmentTarget || targetPlan.assessmentTarget || null,
           type: qPkg.type || (qFormat === 'descriptive' ? 'text' : qFormat),
           format: qPkg.format || 'Theory',
           questionText: qPkg.questionText,
           options: isMcqQ ? (qPkg.options || []) : null,
           correctIndex: isMcqQ ? (qPkg.correctIndex ?? 0) : undefined,
-          explanation: qPkg.explanation,
+          explanation: qPkg.explanation || qPkg.modelAnswer || '',
           hints: qPkg.hints,
           bloomLevel: qPkg.bloomLevel || 'Understanding',
           diagramSvg: qPkg.diagramSvg || null,
@@ -334,6 +373,11 @@ export class AssessmentManager {
       allowLateEntry: Boolean(data.allowLateEntry),
       allowProgressiveHints,
       answerDisclosurePolicy,
+      requireCameraMonitoring: Boolean(data.requireCameraMonitoring),
+      requireFullscreen: Boolean(data.requireFullscreen),
+      allowFollowUpOral: data.allowFollowUpOral !== false,
+      perStudentVariantMode: data.perStudentVariantMode !== false,
+      integrityLimitationsNotice: 'Automated browser signals (visibility change, window blur, fullscreen exit, clipboard, optional camera permission) are advisory audit telemetry only and cannot detect external devices or prove misconduct.',
       status,
       facultyId: facultyUser?.username || facultyUser?.regNo || 'faculty',
       facultyName: facultyUser?.name || 'Faculty In-Charge',
@@ -618,6 +662,11 @@ export class AssessmentManager {
       questionFormats: assessment.questionFormats,
       difficultyPolicy: assessment.difficultyPolicy,
       allowProgressiveHints: assessment.allowProgressiveHints,
+      requireCameraMonitoring: Boolean(assessment.requireCameraMonitoring),
+      requireFullscreen: Boolean(assessment.requireFullscreen),
+      allowFollowUpOral: assessment.allowFollowUpOral !== false,
+      perStudentVariantMode: assessment.perStudentVariantMode !== false,
+      integrityLimitationsNotice: assessment.integrityLimitationsNotice || 'Browser telemetry is advisory only and does not detect external physical phones or prove misconduct.',
       scheduledStartTime: assessment.scheduledStartTime,
       scheduledEndTime: assessment.scheduledEndTime,
       status: assessment.status,
@@ -708,6 +757,45 @@ export class AssessmentManager {
 
     // Retrieve questions from the active or version-locked snapshot
     const versionQuestions = assessment.versions?.[versionUsed]?.questions || assessment.questions || [];
+    const perStudentMode = assessment.perStudentVariantMode !== false;
+
+    // Generate deterministic per-student equivalent question & option permutation (same learning objectives & difficulty)
+    const studentSeedStr = `${studentRegNo}::${assessmentId}::v${versionUsed}`;
+    let seedHash = 2166136261;
+    for (let i = 0; i < studentSeedStr.length; i++) {
+      seedHash ^= studentSeedStr.charCodeAt(i);
+      seedHash = Math.imul(seedHash, 16777619);
+    }
+    const nextRand = () => {
+      seedHash += 0x6D2B79F5;
+      let t = Math.imul(seedHash ^ (seedHash >>> 15), 1 | seedHash);
+      t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+
+    const cloneQuestions = JSON.parse(JSON.stringify(versionQuestions));
+    if (perStudentMode && cloneQuestions.length > 1) {
+      for (let i = cloneQuestions.length - 1; i > 0; i--) {
+        const j = Math.floor(nextRand() * (i + 1));
+        [cloneQuestions[i], cloneQuestions[j]] = [cloneQuestions[j], cloneQuestions[i]];
+      }
+    }
+    const studentQuestions = cloneQuestions.map((q, idx) => {
+      if (!perStudentMode || (q.type || 'mcq') !== 'mcq' || !Array.isArray(q.options) || q.options.length < 2 || typeof q.correctIndex !== 'number') {
+        return { ...q, studentOrderIndex: idx };
+      }
+      const tagged = q.options.map((text, origIdx) => ({ text, isCorrect: origIdx === q.correctIndex }));
+      for (let i = tagged.length - 1; i > 0; i--) {
+        const j = Math.floor(nextRand() * (i + 1));
+        [tagged[i], tagged[j]] = [tagged[j], tagged[i]];
+      }
+      return {
+        ...q,
+        studentOrderIndex: idx,
+        options: tagged.map(item => item.text),
+        correctIndex: tagged.findIndex(item => item.isCorrect)
+      };
+    });
 
     const newAttempt = {
       id: attemptId,
@@ -723,10 +811,13 @@ export class AssessmentManager {
       durationSeconds,
       status: 'in_progress', // 'in_progress' | 'submitted' | 'timed_out'
       answers: {}, // keyed by questionId: { answer, selectedOption, hintsUsed, timeSpentSec, savedAt }
-      integrityObservations: [], // Observations recorded without false automatic disqualification
+      studentQuestions,
+      cameraStatus: clientMetadata.cameraStatus || (assessment.requireCameraMonitoring ? 'pending_permission' : 'not_required'),
+      integrityObservations: [], // Advisory observations recorded without false automatic disqualification
       clientMetadata: {
         ip: clientMetadata.ip || '127.0.0.1',
         userAgent: clientMetadata.userAgent || 'Desktop/Mobile Browser',
+        cameraStatus: clientMetadata.cameraStatus || 'not_requested',
         firstConnectedAt: now
       },
       createdAt: new Date().toISOString()
@@ -812,17 +903,31 @@ export class AssessmentManager {
     }
 
     if (!attempt.integrityObservations) attempt.integrityObservations = [];
-    attempt.integrityObservations.push({
-      type: observation.type || 'visibility_change',
-      details: observation.details || 'Window/tab focus observation recorded',
+    const obsType = String(observation.type || 'visibility_change');
+    const obsEntry = {
+      type: obsType,
+      details: observation.details || 'Browser window/focus/monitoring observation recorded',
+      cameraStatus: observation.cameraStatus || attempt.cameraStatus || 'not_required',
       timestamp: Date.now()
-    });
+    };
+    if (obsType === 'camera_status' && observation.cameraStatus) {
+      attempt.cameraStatus = observation.cameraStatus;
+    }
+    attempt.integrityObservations.push(obsEntry);
     this.saveAttempts();
 
+    const obsList = attempt.integrityObservations;
     return {
       success: true,
-      observationCount: attempt.integrityObservations.length,
-      notice: 'Observation recorded for institutional audit review.'
+      observationCount: obsList.length,
+      cameraStatus: attempt.cameraStatus,
+      breakdown: {
+        tabSwitchCount: obsList.filter(o => o.type === 'visibility_change' || o.type === 'tab_switch').length,
+        windowBlurCount: obsList.filter(o => o.type === 'window_blur').length,
+        fullscreenExitCount: obsList.filter(o => o.type === 'fullscreen_exit').length,
+        clipboardEventCount: obsList.filter(o => o.type === 'clipboard_event' || o.type === 'paste_attempt').length
+      },
+      notice: 'Advisory observation recorded for human institutional review; focus or browser events alone never constitute standalone proof of misconduct.'
     };
   }
 
@@ -861,8 +966,10 @@ export class AssessmentManager {
       Object.assign(attempt.answers, finalData.answers);
     }
 
-    // Authoritative Server-Side Evaluation
-    const versionQuestions = assessment.versions?.[attempt.assessmentVersion]?.questions || assessment.questions || [];
+    // Authoritative Server-Side Evaluation (evaluates against per-student variant snapshot if enabled)
+    const versionQuestions = attempt.studentQuestions && attempt.studentQuestions.length > 0
+      ? attempt.studentQuestions
+      : (assessment.versions?.[attempt.assessmentVersion]?.questions || assessment.questions || []);
     let earnedMarks = 0;
     const totalMarks = assessment.totalMarks || 100;
     const questionMarks = totalMarks / Math.max(1, versionQuestions.length);
@@ -901,11 +1008,37 @@ export class AssessmentManager {
       });
     });
 
+    const obsList = attempt.integrityObservations || [];
+    const tabSwitchCount = obsList.filter(o => o.type === 'visibility_change' || o.type === 'tab_switch').length;
+    const windowBlurCount = obsList.filter(o => o.type === 'window_blur').length;
+    const fullscreenExitCount = obsList.filter(o => o.type === 'fullscreen_exit').length;
+    const clipboardEventCount = obsList.filter(o => o.type === 'clipboard_event' || o.type === 'paste_attempt').length;
+    const interruptionCount = tabSwitchCount + windowBlurCount + fullscreenExitCount;
+    const cameraDenialOrMissing = assessment.requireCameraMonitoring &&
+      ['denied', 'unavailable', 'pending_permission'].includes(String(attempt.cameraStatus || ''));
+    const requiresOralVerification = Boolean(
+      assessment.allowFollowUpOral !== false &&
+      (interruptionCount >= 2 || clipboardEventCount >= 2 || cameraDenialOrMissing || finalData.highStakesReview)
+    );
+    const reviewFlag = interruptionCount >= 3 || clipboardEventCount >= 2
+      ? 'HUMAN_REVIEW_RECOMMENDED'
+      : (interruptionCount >= 1 || cameraDenialOrMissing ? 'ADVISORY_NOTICE' : 'CLEAR');
+
     const roundedMarks = Math.round(earnedMarks);
     const scorePercentage = Math.round((earnedMarks / totalMarks) * 100);
 
     attempt.status = 'submitted';
     attempt.submittedAt = Date.now();
+    attempt.integrityAudit = {
+      tabSwitchCount,
+      windowBlurCount,
+      fullscreenExitCount,
+      clipboardEventCount,
+      cameraStatus: attempt.cameraStatus || 'not_required',
+      requiresOralVerification,
+      reviewFlag,
+      limitationsNotice: 'Browser telemetry cannot detect external devices or serve as standalone proof of misconduct; flagged submissions route to optional faculty oral verification and human review.'
+    };
     attempt.evaluation = {
       totalMarks,
       earnedMarks: roundedMarks,
@@ -914,6 +1047,7 @@ export class AssessmentManager {
       totalQuestions: versionQuestions.length,
       grade: scorePercentage >= 80 ? 'Distinction' : (scorePercentage >= 60 ? 'First Class' : 'Pass'),
       disclosedAnswers: assessment.answerDisclosurePolicy === 'never' ? null : questionBreakdown,
+      integrityAudit: attempt.integrityAudit,
       evaluatedAt: new Date().toISOString()
     };
 
@@ -922,8 +1056,57 @@ export class AssessmentManager {
     return {
       success: true,
       alreadySubmitted: false,
-      evaluation: attempt.evaluation
+      evaluation: attempt.evaluation,
+      integrityAudit: attempt.integrityAudit
     };
+  }
+
+  /**
+   * Generate a targeted follow-up oral defense prompt anchored to the student's actual submitted question/concept
+   */
+  generateFollowUpOralPrompt(attemptId, student) {
+    const attempt = this.attempts[attemptId];
+    if (!attempt) {
+      return { success: false, status: 404, error: 'Attempt session not found.' };
+    }
+    const studentRegNo = String(student.regNo || student.username).toUpperCase();
+    if (attempt.studentRegNo !== studentRegNo && attempt.studentId !== String(student.username).toLowerCase()) {
+      return { success: false, status: 403, error: 'Unauthorized attempt access.' };
+    }
+    const assessment = this.assessments[attempt.assessmentId] || {};
+    const questions = attempt.studentQuestions || assessment.questions || [];
+    const targetQ = questions.find(q => attempt.answers?.[q.id]) || questions[0];
+    if (!targetQ) {
+      return { success: false, status: 400, error: 'No target question available for oral defense.' };
+    }
+
+    const ansRec = attempt.answers?.[targetQ.id] || {};
+    const selectedText = typeof ansRec.selectedOption === 'number' && Array.isArray(targetQ.options)
+      ? targetQ.options[ansRec.selectedOption]
+      : (ansRec.answer || 'your recorded selection');
+    const conceptLabel = targetQ.concept || assessment.topic || targetQ.topic;
+
+    const oralPrompt = {
+      id: `oral_${Date.now()}`,
+      attemptId,
+      subject: assessment.subject || targetQ.subject,
+      topic: assessment.topic || targetQ.topic,
+      concept: conceptLabel,
+      referencedQuestionId: targetQ.id,
+      referencedQuestionText: targetQ.questionText,
+      promptText: `Oral Defense Verification (${assessment.subject} — ${conceptLabel}): Briefly explain in your own words the step-by-step physical/analytical reasoning linking "${selectedText}" to the underlying mechanism or boundary condition in "${targetQ.questionText.slice(0, 140)}".`,
+      rubricPoints: [
+        `Articulate the primary physical or formal mechanism behind ${conceptLabel}`,
+        'Justify why alternative conditions or distractors fail under stated assumptions',
+        'Verify units/bounds or boundary cases without external scripted phrasing'
+      ],
+      requiresHumanReview: true,
+      createdAt: new Date().toISOString()
+    };
+
+    attempt.followUpOralPrompt = oralPrompt;
+    this.saveAttempts();
+    return { success: true, oralPrompt };
   }
 
   // --------------------------------------------------------------------------
@@ -945,7 +1128,9 @@ export class AssessmentManager {
 
   sanitizeAttemptForStudent(attempt, assessment = null) {
     const targetAssessment = assessment || (attempt.assessmentId ? this.assessments[attempt.assessmentId] : null) || attempt || {};
-    const versionQuestions = targetAssessment.versions?.[attempt.assessmentVersion]?.questions || targetAssessment.questions || attempt.questions || [];
+    const versionQuestions = (attempt.studentQuestions && attempt.studentQuestions.length > 0)
+      ? attempt.studentQuestions
+      : (targetAssessment.versions?.[attempt.assessmentVersion]?.questions || targetAssessment.questions || attempt.questions || []);
     
     // Strip correctIndex, modelAnswer, explanation, and rubric from student view
     const safeQuestions = versionQuestions.map((q, idx) => ({
@@ -973,6 +1158,14 @@ export class AssessmentManager {
       topic: targetAssessment.topic || attempt.topic,
       concept: targetAssessment.concept || attempt.concept,
       instructions: targetAssessment.instructions || '',
+      integrityConfig: {
+        requireCameraMonitoring: Boolean(targetAssessment.requireCameraMonitoring),
+        requireFullscreen: Boolean(targetAssessment.requireFullscreen),
+        allowFollowUpOral: targetAssessment.allowFollowUpOral !== false,
+        perStudentVariantMode: targetAssessment.perStudentVariantMode !== false,
+        cameraStatus: attempt.cameraStatus || 'not_required',
+        limitationsNotice: targetAssessment.integrityLimitationsNotice || 'Browser telemetry is advisory audit data only and cannot detect external phones or prove misconduct.'
+      },
       questions: safeQuestions,
       savedAnswers: attempt.answers || {},
       durationSeconds: attempt.durationSeconds,

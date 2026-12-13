@@ -246,11 +246,11 @@ export default function App() {
     setActiveTab('viva-instructions');
   };
 
-  // Instant Academic Subject/Topic/Concept Switcher
-  const handleSelectAcademicTopic = (subject, topic, concept, questionType = 'mcq') => {
+  // Instant Academic Subject/Topic/Concept Switcher (Registry + Unified Backend Planner/AI Hydration)
+  const handleSelectAcademicTopic = async (subject, topic, concept, questionType = 'mcq') => {
     soundEffects.playClick();
     const formats = ['mcq', 'numerical', 'diagram', 'scenario', 'text'];
-    const newQuestions = formats.map((fmt, idx) => ({
+    const rawSync = formats.map((fmt, idx) => ({
       ...GenerateAcademicQuestionPackage({
         subjectName: subject,
         topic: topic,
@@ -261,11 +261,38 @@ export default function App() {
       index: idx
     }));
 
+    let newQuestions = rawSync.filter(q => q && q.valid !== false && q.questionText);
+    if (newQuestions.length === 0) {
+      try {
+        const res = await fetch('/api/ai/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            subject,
+            topic,
+            concept,
+            count: 5,
+            questionType: questionType || 'mcq'
+          })
+        });
+        const aiData = await res.json();
+        if (aiData?.success && Array.isArray(aiData.questions) && aiData.questions.length > 0) {
+          newQuestions = aiData.questions.map((q, idx) => ({ ...q, index: idx }));
+        }
+      } catch (e) {
+        // Ignore network failure and keep available validated items
+      }
+    }
+
+    if (newQuestions.length === 0) {
+      return;
+    }
+
     setTopicModel({
       title: `${subject}: ${topic}`,
       subject,
       topic,
-      domain: 'Engineering',
+      domain: 'Academic',
       questions: newQuestions
     });
     setActiveSubjectName(subject);

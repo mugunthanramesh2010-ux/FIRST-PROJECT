@@ -7,6 +7,76 @@ import { dynamicKnowledgeBase } from './dynamicKnowledgeBase.js';
 import { duplicateDetector } from './duplicateDetector.js';
 import { VerifyNumericalCalculation } from '../../../src/services/academicAssessmentEngine.js';
 
+const GENERIC_SHELL_STOPWORDS = new Set([
+  'what', 'which', 'how', 'why', 'explain', 'describe', 'define', 'discuss', 'analyze',
+  'evaluate', 'determine', 'calculate', 'compare', 'contrast', 'identify', 'state', 'outline',
+  'the', 'and', 'for', 'with', 'that', 'this', 'these', 'those', 'from', 'into', 'when',
+  'where', 'does', 'did', 'can', 'will', 'would', 'should', 'could', 'are', 'was', 'were',
+  'role', 'purpose', 'importance', 'significance', 'fundamental', 'basic', 'core', 'main',
+  'primary', 'key', 'essential', 'general', 'overall', 'principle', 'principles', 'mechanism',
+  'mechanisms', 'framework', 'system', 'systems', 'process', 'processes', 'operation',
+  'operational', 'behavior', 'behaviour', 'performance', 'efficiency', 'stability',
+  'application', 'applications', 'concept', 'concepts', 'theory', 'theoretical', 'model',
+  'models', 'method', 'methods', 'technique', 'techniques', 'design', 'analysis', 'factor',
+  'factors', 'parameter', 'parameters', 'variable', 'variables', 'constraint', 'constraints',
+  'relationship', 'relationships', 'component', 'components', 'structure', 'function',
+  'functional', 'dynamics', 'invariant', 'invariants', 'engineering', 'science', 'domain',
+  'discipline', 'subject', 'topic', 'field', 'context', 'based', 'using', 'within', 'across',
+  'between', 'during', 'under', 'affect', 'affects', 'influence', 'govern', 'governs',
+  'governing', 'associated', 'relevant', 'appropriate', 'typical', 'standard', 'modern'
+]);
+
+function checkCrossDomainSpecificity(question = {}, context = {}) {
+  const qText = String(question.questionText || question.text || '').trim();
+  const subject = String(context.subject || question.subject || '').trim();
+  const topic = String(context.topic || question.topic || '').trim();
+  const concept = String(context.concept || question.concept || question.conceptId || '').trim();
+
+  // Replace explicit subject/topic/concept strings with <TOPIC> to expose interchangeable shell phrasing
+  let masked = qText;
+  [subject, topic, concept].filter(s => s && s.length >= 3).forEach(label => {
+    const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    masked = masked.replace(new RegExp(`\\b${escaped}\\b`, 'gi'), '<TOPIC>');
+  });
+
+  const genericMaskedRegex = /^(?:what|which|explain|describe|outline|state|discuss|how|why)\s+(?:is|are|does|do)?\s*(?:the\s+)?(?:fundamental|core|basic|primary|main|key|essential|general|underlying|governing|operational)\s+(?:role|purpose|significance|importance|principle|principles|mechanism|mechanisms|framework|functioning|function|behavior|concept|theory|basis)\s+(?:of\s+)?<TOPIC>(?:\s+(?:in|for|within)\s+(?:this\s+)?(?:subject|topic|domain|discipline|engineering|science|systems?|applications?|practice))?[?.!]?$/i;
+
+  const labelTokens = new Set(
+    `${subject} ${topic}`
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(w => w.length >= 3)
+  );
+
+  const rawTokens = qText
+    .toLowerCase()
+    .split(/[^a-z0-9_]+/)
+    .filter(w => w.length >= 3);
+
+  const nonGenericTokens = rawTokens.filter(
+    w => !GENERIC_SHELL_STOPWORDS.has(w) && !labelTokens.has(w)
+  );
+
+  const hasSymbolicOrQuantitativeContent =
+    /[=<>≈≠≤≥^√∑∫∂]/.test(qText) ||
+    /\b\d+(?:\.\d+)?\s*(?:V|mV|kV|A|mA|uA|Hz|kHz|MHz|GHz|W|mW|uW|kW|rad\/s|rpm|N|Nm|Pa|kPa|MPa|GPa|s|ms|us|ns|L|mL|mg\/L|mol|M|mM|bits?|kbps|Mbps|dB|%)\b/i.test(qText) ||
+    Boolean(question.mathBlock) ||
+    Boolean(question.diagramSvg);
+
+  const isInterchangeableShell =
+    genericMaskedRegex.test(masked) ||
+    (!hasSymbolicOrQuantitativeContent && nonGenericTokens.length < 2 && rawTokens.length <= 22);
+
+  return {
+    passed: !isInterchangeableShell,
+    specificityTokens: nonGenericTokens.slice(0, 8),
+    hasSymbolicOrQuantitativeContent,
+    reason: isInterchangeableShell
+      ? 'Specificity Gate: Question uses a domain-agnostic shell that remains virtually unchanged if the subject/topic name is swapped.'
+      : null
+  };
+}
+
 export class OutputValidator {
   /**
    * Validate question before it reaches the student
@@ -18,6 +88,14 @@ export class OutputValidator {
       notDuplicate: true,
       safeRendering: true,
       topicGrounded: true,
+      domainQualityGate: {
+        domainIdentity: true,
+        conceptIdentity: Boolean(context.conceptId || context.concept || question.concept),
+        knowledgeRequirement: true,
+        reasoningValidity: true,
+        evidenceSupported: true,
+        specificityPassed: true
+      },
       reasons: []
     };
 
@@ -194,8 +272,37 @@ export class OutputValidator {
         (question.expectedKeywords || []).some(k => String(k).toLowerCase().includes(w))
       );
       if (!matchedWord && !context.referenceEvidence?.length) {
+        checks.topicGrounded = false;
+        checks.domainQualityGate.domainIdentity = false;
         checks.reasons.push(`Question lacks direct lexical alignment with target topic "${context.topic}".`);
       }
+    }
+
+    // 7. Cross-Domain Specificity & Reusability Quality Gate
+    const specCheck = checkCrossDomainSpecificity(question, context);
+    checks.domainQualityGate.specificityPassed = specCheck.passed;
+    checks.domainQualityGate.knowledgeRequirement = specCheck.passed && Boolean(
+      specCheck.hasSymbolicOrQuantitativeContent ||
+      specCheck.specificityTokens.length >= 2 ||
+      (question.requiredAnswerConcepts && question.requiredAnswerConcepts.length >= 2)
+    );
+    checks.domainQualityGate.reasoningValidity = Boolean(
+      question.questionType ||
+      question.format ||
+      context.assessmentTarget?.reasoningOperation ||
+      /\b(calculate|derive|compare|explain why|determine|predict|identify|analyze|classify|compute|sketch|interpret)\b/i.test(qLower)
+    );
+    checks.domainQualityGate.evidenceSupported = Boolean(
+      (context.referenceEvidence && context.referenceEvidence.length > 0) ||
+      question.sourceType === 'registered_academic_curriculum' ||
+      question.sourceType === 'dynamic_knowledge_base' ||
+      question.sourceType === 'domain_model_grounded' ||
+      question.assessmentTarget?.evidencePassages?.length > 0 ||
+      (question.expectedKeywords && question.expectedKeywords.length >= 2)
+    );
+
+    if (!specCheck.passed) {
+      checks.reasons.push(specCheck.reason);
     }
 
     const isValid = checks.schemaValid && checks.antiLeakPassed && checks.notDuplicate && checks.safeRendering && checks.reasons.length === 0;

@@ -72,6 +72,10 @@ export default function CreateAssignmentPage({ currentUser, onNavigate }) {
     attemptLimit: 1,
     allowLateEntry: false,
     allowProgressiveHints: true,
+    requireCameraMonitoring: false,
+    requireFullscreen: false,
+    allowFollowUpOral: true,
+    perStudentVariantMode: true,
     answerDisclosurePolicy: 'after_submission',
     status: 'published',
     mode: 'Mixed',
@@ -241,7 +245,7 @@ export default function CreateAssignmentPage({ currentUser, onNavigate }) {
   };
 
   // Staff Pre-Publish Question Preview & Validation
-  const handlePreviewQuestions = () => {
+  const handlePreviewQuestions = async () => {
     if (!formData.topic.trim() || !formData.subject.trim()) {
       return setError('Please enter Subject and Topic before previewing questions.');
     }
@@ -249,27 +253,55 @@ export default function CreateAssignmentPage({ currentUser, onNavigate }) {
     setPreviewLoading(true);
 
     try {
-      const pkg = GenerateAcademicQuestionPackage(formData.subject.trim(), formData.topic.trim(), {
-        count: Math.min(10, parseInt(formData.questionCount, 10) || 5),
+      const cleanSubj = formData.subject.trim();
+      const cleanTop = formData.topic.trim();
+      const previewCount = Math.min(10, parseInt(formData.questionCount, 10) || 5);
+      const pkg = GenerateAcademicQuestionPackage({
+        subjectName: cleanSubj,
+        topic: cleanTop,
+        count: previewCount,
         difficulty: formData.difficultyPolicy,
-        mode: formData.mode,
+        questionType: formData.mode === 'Descriptive' ? 'descriptive' : 'mcq',
         documentContext: formData.documentContext
       });
 
+      let resolvedQuestions = (pkg.questions || [pkg]).filter(q => q && q.valid !== false && q.questionText);
+
+      // If synchronous registry has no direct entry for a custom topic, call unified backend planner + single AI
+      if (!pkg.valid || resolvedQuestions.length === 0) {
+        const res = await fetch('/api/ai/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            subject: cleanSubj,
+            topic: cleanTop,
+            count: previewCount,
+            difficulty: formData.difficultyPolicy,
+            documentContext: formData.documentContext || '',
+            questionType: formData.mode === 'Descriptive' ? 'conceptual' : 'mcq'
+          })
+        });
+        const aiData = await res.json();
+        if (!res.ok || !aiData.success || !Array.isArray(aiData.questions) || aiData.questions.length === 0) {
+          throw new Error(aiData.message || pkg.message || `No validated questions generated for ${cleanSubj} -> ${cleanTop}.`);
+        }
+        resolvedQuestions = aiData.questions;
+      }
+
       const validationContext = {
-        subjectName: formData.subject.trim(),
-        topic: formData.topic.trim()
+        subjectName: cleanSubj,
+        topic: cleanTop
       };
 
       // Validate each question
-      (pkg.questions || [pkg]).forEach(q => {
+      resolvedQuestions.forEach(q => {
         const val = ValidateQuestion(q, validationContext);
         if (!val.valid) {
           throw new Error(`Question validation failure: ${(val.errors || val.reasons || []).join(', ')}`);
         }
       });
 
-      setPreviewQuestions(pkg.questions || [pkg]);
+      setPreviewQuestions(resolvedQuestions);
       setPreviewModalOpen(true);
     } catch (err) {
       setError(err.message || 'Failed to generate preview questions.');
@@ -322,6 +354,10 @@ export default function CreateAssignmentPage({ currentUser, onNavigate }) {
         attemptLimit: parseInt(formData.attemptLimit, 10) || 1,
         allowLateEntry: formData.allowLateEntry,
         allowProgressiveHints: formData.allowProgressiveHints,
+        requireCameraMonitoring: formData.requireCameraMonitoring,
+        requireFullscreen: formData.requireFullscreen,
+        allowFollowUpOral: formData.allowFollowUpOral,
+        perStudentVariantMode: formData.perStudentVariantMode,
         answerDisclosurePolicy: formData.answerDisclosurePolicy,
         status: formData.status,
         documentContext: formData.documentContext,
@@ -799,6 +835,56 @@ export default function CreateAssignmentPage({ currentUser, onNavigate }) {
                   <option value="never">Never disclose answer keys (Strict formal viva)</option>
                 </select>
               </div>
+            </div>
+
+            {/* 8b. Transparent Assessment Integrity & Anti-Cheating Options */}
+            <div className="p-4 rounded-xl bg-[#FFFDF8] border border-[#E2D3A7] space-y-2.5">
+              <div className="text-xs font-bold text-[#2D3748] uppercase">Transparent Integrity & Variant Settings</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="flex items-center gap-2 text-xs font-semibold text-[#2D3748] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="requireCameraMonitoring"
+                    checked={formData.requireCameraMonitoring}
+                    onChange={handleChange}
+                    className="w-4 h-4 text-[#B7791F] rounded"
+                  />
+                  <span>Request Explicit Camera Permission Check (Visible Opt-In)</span>
+                </label>
+                <label className="flex items-center gap-2 text-xs font-semibold text-[#2D3748] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="perStudentVariantMode"
+                    checked={formData.perStudentVariantMode}
+                    onChange={handleChange}
+                    className="w-4 h-4 text-[#B7791F] rounded"
+                  />
+                  <span>Per-Student Equivalent Question & Option Variants</span>
+                </label>
+                <label className="flex items-center gap-2 text-xs font-semibold text-[#2D3748] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="requireFullscreen"
+                    checked={formData.requireFullscreen}
+                    onChange={handleChange}
+                    className="w-4 h-4 text-[#B7791F] rounded"
+                  />
+                  <span>Record Fullscreen Exit & Window Focus Interruptions</span>
+                </label>
+                <label className="flex items-center gap-2 text-xs font-semibold text-[#2D3748] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="allowFollowUpOral"
+                    checked={formData.allowFollowUpOral}
+                    onChange={handleChange}
+                    className="w-4 h-4 text-[#B7791F] rounded"
+                  />
+                  <span>Enable Follow-Up Oral Defense Prompt for Flagged Reviews</span>
+                </label>
+              </div>
+              <p className="text-[11px] text-[#718096]">
+                Note: Browser focus, fullscreen, and camera permission status are recorded transparently as advisory telemetry for human review and never claim detection of external physical devices.
+              </p>
             </div>
 
             {/* Action Buttons: Preview & Publish */}

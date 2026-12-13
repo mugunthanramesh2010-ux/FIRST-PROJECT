@@ -2256,64 +2256,130 @@ export function generateQuestionsFromDocument(documentText, topic, count = 10) {
   const cleanTopic = topic || 'Uploaded Subject Material';
 
   paragraphs.slice(0, count).forEach((para, idx) => {
-    const sentences = para.split(/(?<=[.!?])\s+/).map(s => s.trim()).filter(s => s.length > 20);
-    const keySentence = sentences[0] || para.slice(0, 140);
-    const techTerms = Array.from(new Set(
-      (keySentence.match(/\b[a-zA-Z][a-zA-Z0-9\-/]{3,}\b/g) || [])
-        .filter(w => !/^(that|this|with|from|when|where|which|while|into|about|their|these|those|must|have|been)$/i.test(w))
-    ));
-    const t1 = techTerms[0] || cleanTopic;
-    const t2 = techTerms[1] || techTerms[0] || cleanTopic;
-    const clauseMatch = keySentence.match(/\b(prevents?|governs?|requires?|determines?|produces?|increases?|reduces?|maintains?|transfers?|enables?|causes?|achieves?|captures?|occurs?\s+when)\s+([^.,;]+)/i);
-    const coreAction = clauseMatch ? `${clauseMatch[1]} ${clauseMatch[2]}`.trim() : keySentence.slice(0, 110);
+    const sentences = para.split(/(?<=[.!?])\s+/).map(s => s.trim()).filter(s => s.length > 24);
+    const keySentence = sentences[0] || para.slice(0, 180);
+    const supportingSentence = sentences[1] || para.slice(0, 220);
 
-    const rawOpts = [
-      clauseMatch
-        ? `It ${coreAction.replace(/^(is|are)\s+/i, 'operates so that ')}`
-        : `${coreAction.charAt(0).toUpperCase()}${coreAction.slice(1)}`,
-      idx % 2 === 0
-        ? `It removes the dependency on ${t1} so that ${t2} varies arbitrarily with zero stability impact`
-        : `Disabling ${t1} maximizes system efficiency without affecting ${t2}`,
-      idx % 2 === 0
-        ? `It predicts the opposite limit where ${t1} completely suppresses ${t2} during nominal operation`
-        : `Nominal operation enforces an uncoupled constant output independent of ${t1}`,
-      idx % 2 === 0
-        ? `It treats ${t1} as an uncoupled constant that has zero influence on ${cleanTopic}`
-        : `Arbitrary variations in ${t2} leave ${t1} completely unaffected across thresholds`
-    ].map(o => o.charAt(0).toUpperCase() + o.slice(1));
+    const techTerms = Array.from(new Set(
+      (keySentence.match(/\b[a-zA-Z][a-zA-Z0-9_\-/]{2,}\b/g) || [])
+        .filter(w => !/^(the|that|this|with|from|when|where|which|while|into|about|their|these|those|must|have|been|such|only|both|each|also|more|than|does|are|was|were)$/i.test(w))
+    ));
+    const focusSubject = techTerms.slice(0, 3).find(w => w.length >= 4) || cleanTopic;
+    const secondaryTerm = techTerms.find(w => w !== focusSubject && w.length >= 4) || cleanTopic;
+
+    const eqMatch = keySentence.match(/([A-Za-z0-9_()+\-*/\s]{1,30})=\s*([^.,;]+)/);
+    const causalMatch = keySentence.match(/^(.*?)\b(because|due to|causes|increases|decreases|reduces|prevents|enables|requires|determines|produces|occurs when|results in|leads to)\b\s+(.+?)[.!?]?$/i);
+    const defMatch = keySentence.match(/^([A-Za-z0-9\s\-()/]{3,55}?)\s+(?:is defined as|refers to|represents|consists of|measures)\s+(.+?)[.!?]?$/i);
+    const numMatch = keySentence.match(/(\d+(?:\.\d+)?)\s*(%|mV|V|kV|mA|A|uW|mW|W|kHz|MHz|GHz|Hz|ms|ns|s|MPa|kPa|dB|bits?|kbps|Mbps)/i);
+
+    let questionText = '';
+    let correctOption = '';
+    let distractors = [];
+    let learningObjective = '';
+    let hints = [];
+
+    if (eqMatch) {
+      const lhs = eqMatch[1].trim();
+      const rhs = eqMatch[2].trim();
+      questionText = `According to the reference equation for ${cleanTopic} (${lhs} = ${rhs}), what physical or quantitative dependency determines ${lhs}?`;
+      correctOption = `${lhs} evaluates directly as ${rhs} under the stated operating assumptions.`;
+      distractors = [
+        `${lhs} remains invariant regardless of changes in the right-hand side terms (${rhs.slice(0, 45)}).`,
+        `${lhs} is strictly inversely proportional to the numerator factors in ${rhs.slice(0, 45)}.`,
+        `${lhs} equals zero whenever the non-constant terms in the governing equation are nonzero.`
+      ];
+      learningObjective = `Interpret the quantitative dependency defining ${lhs} in ${cleanTopic}.`;
+      hints = [
+        `Inspect the variables entering the governing equation ${lhs} = ${rhs}.`,
+        `Check whether each term enters linearly, quadratically, or inversely in determining ${lhs}.`,
+        `Compare the sign and scaling behavior implied by ${rhs}.`,
+        `Match the exact symbolic expression defining ${lhs} without inverting multiplicative factors.`
+      ];
+    } else if (causalMatch && causalMatch[1].trim().length >= 8 && causalMatch[3].trim().length >= 10) {
+      const antecedent = causalMatch[1].trim();
+      const verb = causalMatch[2].trim();
+      const consequent = causalMatch[3].trim();
+      questionText = `Based on the uploaded document for ${cleanTopic}, why or under what condition does "${antecedent}" connect with "${verb}" in physical or system behavior?`;
+      correctOption = `${antecedent} ${verb} ${consequent}.`.replace(/\s+/g, ' ');
+      distractors = [
+        `${antecedent} completely halts or reverses ${secondaryTerm} rather than leading to ${consequent.slice(0, 55)}.`,
+        `${antecedent} operates independently of ${consequent.slice(0, 55)} across all valid boundary regimes.`,
+        `${consequent.slice(0, 65)} must occur first in isolation before ${antecedent} can exist.`
+      ];
+      learningObjective = `Explain how ${antecedent.slice(0, 50)} affects ${secondaryTerm} in ${cleanTopic}.`;
+      hints = [
+        `Trace the cause-and-effect transition initiated by ${antecedent.slice(0, 50)}.`,
+        `Focus on the physical verb "${verb}" linking ${focusSubject} to its outcome.`,
+        `Verify whether the response is proportional, conditional, or preventive.`,
+        `Select the statement preserving both the direction and condition of "${verb} ${consequent.slice(0, 40)}".`
+      ];
+    } else if (defMatch) {
+      const term = defMatch[1].trim();
+      const definition = defMatch[2].trim();
+      questionText = `In the context of ${cleanTopic}, what specific quantity, structure, or criterion is characterized by "${term}"?`;
+      correctOption = `${term} characterizes ${definition}.`;
+      distractors = [
+        `${term} is an empirical constant fixed to zero across non-ideal steady-state boundaries.`,
+        `${term} specifies the structural reverse of ${focusSubject} used exclusively during fault shutdown.`,
+        `${term} replaces conservation constraints by eliminating ${secondaryTerm} dependencies.`
+      ];
+      learningObjective = `Define and apply ${term} accurately within ${cleanTopic}.`;
+      hints = [
+        `Identify whether ${term} describes a physical property, criterion, or functional metric.`,
+        `Check how ${term} distinguishes valid operating states in ${cleanTopic}.`,
+        `Look for the measurable physical meaning associated with ${focusSubject}.`,
+        `Match ${term} to its precise functional definition rather than a boundary shortcut.`
+      ];
+    } else {
+      const conciseClaim = keySentence.length > 155 ? `${keySentence.slice(0, 152)}...` : keySentence;
+      questionText = numMatch
+        ? `When evaluating ${focusSubject} in ${cleanTopic} where quantitative parameter ${numMatch[1]} ${numMatch[2]} is specified, which statement accurately captures the technical mechanism documented?`
+        : `Which technical condition regarding ${focusSubject} and ${secondaryTerm} accurately reflects the physical constraint stated for ${cleanTopic}?`;
+      correctOption = conciseClaim;
+      distractors = [
+        `${focusSubject} exhibits lossless linear behavior that eliminates ${secondaryTerm} constraints altogether.`,
+        `Setting ${focusSubject} to zero keeps steady-state ${cleanTopic} output identical across operating modes.`,
+        `Reverse polarity or unconstrained scaling leaves ${secondaryTerm} independent of ${focusSubject}.`
+      ];
+      learningObjective = `Verify technical conditions governing ${focusSubject} in ${cleanTopic}.`;
+      hints = [
+        `Examine the documented relationship governing ${focusSubject}.`,
+        numMatch ? `Pay close attention to the threshold/value ${numMatch[1]} ${numMatch[2]} and its physical units.` : `Consider how ${secondaryTerm} responds under constrained ${cleanTopic} operation.`,
+        `Eliminate options claiming unconstrained or zero-loss behavior contradicting physical bounds.`,
+        `Select the option directly matching the constraint stated for ${focusSubject}.`
+      ];
+    }
+
+    const rawOpts = [correctOption, ...distractors]
+      .map(o => o.trim())
+      .map(o => o.charAt(0).toUpperCase() + o.slice(1));
 
     const indexed = rawOpts.map((opt, i) => ({ text: opt, isCorrect: i === 0 }));
     for (let i = indexed.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
+      const j = (idx * 3 + i * 7) % (i + 1);
       [indexed[i], indexed[j]] = [indexed[j], indexed[i]];
     }
     const fOptions = indexed.map(item => item.text);
     const fCorrect = indexed.findIndex(item => item.isCorrect);
 
-    const qStems = [
-      `In ${cleanTopic}, how do ${t1} and ${t2} interact to govern the operating condition described in the uploaded material?`,
-      `Which constraint or relationship linking ${t1} with ${t2} is established for ${cleanTopic}?`,
-      `When evaluating ${t1} inside ${cleanTopic}, what outcome follows from its coupling with ${t2}?`,
-      `In the uploaded reference for ${cleanTopic}, what parameter dependency controls ${t1} relative to ${t2}?`
-    ];
-
     questions.push({
       id: `q_doc_${idx + 1}_${Date.now()}`,
       level: (idx % 3) + 1,
-      bloomLevel: idx % 3 === 0 ? 'Understanding' : idx % 3 === 1 ? 'Application' : 'Analysis',
+      bloomLevel: eqMatch || numMatch ? 'Application' : (idx % 2 === 0 ? 'Understanding' : 'Analysis'),
+      format: eqMatch || numMatch ? 'Numerical' : 'Theory',
       type: 'mcq',
-      questionText: qStems[idx % qStems.length],
+      subject: cleanTopic,
+      topic: cleanTopic,
+      concept: focusSubject,
+      learningObjective,
+      questionText,
       options: fOptions,
       correctIndex: fCorrect,
       modelAnswer: keySentence,
-      explanation: `Verified against the uploaded course material: ${keySentence}`,
-      hints: [
-        `Locate the passage referencing ${t1} in the uploaded material for ${cleanTopic}.`,
-        `Examine how ${t1} connects to ${t2} within the stated mechanism.`,
-        `Consider what failure or limit occurs if ${t1} deviates from its operating condition.`,
-        `Select or articulate the relationship consistent with "${keySentence.slice(0, 60)}...".`
-      ],
-      expectedKeywords: [cleanTopic.toLowerCase(), t1.toLowerCase(), t2.toLowerCase()]
+      explanation: `Document-grounded reference (${cleanTopic}): ${keySentence}${supportingSentence && supportingSentence !== keySentence ? ' ' + supportingSentence.slice(0, 140) : ''}`,
+      sourceReference: `Uploaded Document Section ${idx + 1}`,
+      hints,
+      expectedKeywords: Array.from(new Set([cleanTopic.toLowerCase(), focusSubject.toLowerCase(), secondaryTerm.toLowerCase()]))
     });
   });
 

@@ -800,7 +800,7 @@ export function generateUniversalTopicModel(rawTopic, domainHint = 'Universal Do
 
   // Expand questions to requested count (e.g. 5, 10, 20, up to 100) and guarantee option swiping
   const qCount = targetCount ? Math.min(100, Math.max(1, targetCount)) : Math.max(5, model.questions?.length || 5);
-  model.questions = expandQuestionsForTopic(model.questions || [], model.topic, qCount, documentText);
+  model.questions = expandQuestionsForTopic(model.questions || [], model.topic, qCount, documentText, model.subject);
   model.questions = (model.questions || []).map((q, idx) => {
     const norm = normalizeQuestion(q, idx, model.topic, model.subject);
     return {
@@ -838,15 +838,16 @@ export async function generateUniversalTopicModelAsync(rawTopic, domainCategory 
 }
 
 // Generates and expands questions up to 100 for any topic across Bloom's Taxonomy
-export function expandQuestionsForTopic(baseQuestions = [], topicName = 'Topic', targetCount = 10, documentText = '') {
+export function expandQuestionsForTopic(baseQuestions = [], topicName = 'Topic', targetCount = 10, documentText = '', subjectName = '') {
   const t = topicName || 'Topic';
+  const s = subjectName || topicName || 'Topic';
   const count = Math.min(100, Math.max(1, targetCount || 5));
 
   // Subject-accurate AI domain generator (100% subject-pure questions, options, hints)
-  const deepQuestions = generateOfflineDeepQuestions(t, count, documentText);
+  const deepQuestions = generateOfflineDeepQuestions(t, count, documentText, s);
   if (deepQuestions && deepQuestions.length > 0) {
-    return deepQuestions.slice(0, count).map((q, idx) => normalizeQuestion(q, idx, t));
+    return deepQuestions.slice(0, count).map((q, idx) => normalizeQuestion(q, idx, t, s));
   }
 
-  return baseQuestions.slice(0, count).map((q, idx) => normalizeQuestion(q, idx, t));
+  return baseQuestions.slice(0, count).map((q, idx) => normalizeQuestion(q, idx, t, s));
 }

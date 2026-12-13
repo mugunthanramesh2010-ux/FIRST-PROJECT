@@ -3158,6 +3158,297 @@ export const ACADEMIC_REGISTRY = {
       }
     }
   },
+
+  vlsi_design: {
+    id: 'vlsi_design',
+    name: 'VLSI Design',
+    department: 'Electronics & VLSI',
+    topics: {
+      'cmos_inverter': {
+        name: 'CMOS Inverter',
+        concepts: {
+          'cmos_switching_threshold_power': {
+            name: 'CMOS Inverter Switching Threshold, Sizing & Dynamic Power',
+            questions: [
+              {
+                id: 'vlsi_cmos_q1',
+                type: 'mcq',
+                format: 'Theory',
+                difficulty: 'Intermediate',
+                bloomLevel: 'Analysis',
+                questionText: 'In a static complementary CMOS inverter, why is the PMOS pull-up transistor typically sized 2 to 2.5 times wider ((W/L)_p > (W/L)_n) than the NMOS pull-down transistor to achieve a symmetric switching threshold V_M ≈ V_DD / 2?',
+                options: [
+                  'Hole mobility mu_p in PMOS is roughly 2 to 2.5 times lower than electron mobility mu_n in NMOS, so widening PMOS equalizes pull-up and pull-down transconductance k_p = k_n',
+                  'PMOS devices exhibit zero gate-oxide capacitance, so increasing PMOS width eliminates total switching load capacitance',
+                  'Making PMOS wider lowers the threshold voltage magnitude |V_tp| to zero volts during static high output states',
+                  'Wider PMOS channels inject majority electrons directly into the n-well to eliminate propagation delay asymmetry'
+                ],
+                correctIndex: 0,
+                modelAnswer: 'For a symmetric CMOS inverter (V_M = V_DD / 2 when |V_tp| = V_tn), pull-up and pull-down strength factor beta_p = mu_p * C_ox * (W/L)_p must equal beta_n = mu_n * C_ox * (W/L)_n. Because hole mobility mu_p is 2–2.5x lower than electron mobility mu_n in silicon, (W/L)_p must be scaled up by mu_n / mu_p.',
+                explanation: 'Option A is correct: Symmetric voltage transfer characteristics (V_M = V_DD/2) and equal rise/fall propagation delays (t_pLH = t_pHL) require equal pull-up and pull-down drive current, i.e., mu_p * (W/L)_p = mu_n * (W/L)_n. Option B is false because widening PMOS increases C_g. Options C and D describe physically incorrect transistor behavior.',
+                hints: [
+                  'Compare carrier mobility for electrons (NMOS) versus holes (PMOS) in crystalline silicon.',
+                  'Write the drain current strength factor k = mu * C_ox * (W/L) for both pull-up and pull-down networks.',
+                  'To equalize V_M to V_DD / 2, the ratio r = sqrt(k_p / k_n) must equal 1 when |V_tp| = V_tn.',
+                  'Compensate lower hole mobility mu_p by increasing the PMOS width-to-length ratio (W/L)_p proportionally.'
+                ],
+                expectedKeywords: ['cmos inverter', 'hole mobility', 'electron mobility', 'switching threshold', 'sizing', 'transconductance']
+              },
+              {
+                id: 'vlsi_cmos_num_2',
+                type: 'mcq',
+                format: 'Numerical',
+                difficulty: 'Intermediate',
+                bloomLevel: 'Application',
+                questionText: 'For a CMOS inverter driving a load capacitance C_L = 200 fF at V_DD = 1.0 V, clock frequency f = 1 GHz, and switching activity factor alpha = 0.5, compute the dynamic switching power P_dyn.',
+                numericalDetails: {
+                  formula: 'P_dyn = alpha * C_L * V_DD^2 * f = 0.5 * 200e-15 * (1.0)^2 * 1e9 = 100e-6 W = 100 uW',
+                  givenParameters: { 'alpha': '0.5', 'C_L': '200 fF', 'V_DD': '1.0 V', 'f': '1 GHz' },
+                  stepByStep: '1. Convert C_L = 200 fF = 2e-13 F and f = 1 GHz = 1e9 Hz. 2. Compute V_DD^2 = 1.0 V^2. 3. Multiply alpha * C_L * V_DD^2 * f = 0.5 * 2e-13 * 1 * 1e9 = 1e-4 W = 100 uW.',
+                  unit: 'uW',
+                  calculatedValue: 100
+                },
+                options: [
+                  '100 uW',
+                  '200 uW',
+                  '400 uW',
+                  '50 uW'
+                ],
+                correctIndex: 0,
+                modelAnswer: 'Using P_dyn = alpha * C_L * V_DD^2 * f = 0.5 * 200e-15 * 1.0^2 * 1e9 = 100e-6 W = 100 uW.',
+                explanation: 'Option A is correct: Dynamic switching power is P_dyn = alpha * C_L * V_DD^2 * f = 0.5 * 200 fF * 1.0 V^2 * 1 GHz = 100 uW. Option B omits the activity factor alpha = 0.5. Options C and D mis-scale frequency or capacitance.',
+                hints: [
+                  'Apply the CMOS dynamic switching power equation P_dyn = alpha * C_L * V_DD^2 * f.',
+                  'Convert 200 femtofarads (fF) to 200e-15 F and 1 GHz to 1e9 Hz.',
+                  'Compute C_L * V_DD^2 * f first: 2e-13 * 1 * 1e9 = 200 uW.',
+                  'Multiply by the switching activity factor alpha = 0.5 to obtain 100 uW.'
+                ],
+                expectedKeywords: ['dynamic power', 'cmos', 'capacitance', 'switching activity', '100 uw']
+              },
+              {
+                id: 'vlsi_cmos_q3',
+                type: 'mcq',
+                format: 'Design',
+                difficulty: 'Advanced',
+                bloomLevel: 'Evaluation',
+                questionText: 'What physical layout safeguard prevents CMOS latch-up caused by parasitic vertical PNP and lateral NPN bipolar transistors forming a silicon-controlled rectifier (SCR) between V_DD and GND?',
+                options: [
+                  'Placing closely spaced well taps (n+ in n-well tied to V_DD) and substrate contacts (p+ in p-substrate tied to GND) plus guard rings to keep base-emitter junctions below 0.7 V',
+                  'Removing all metal interconnect layers above polysilicon gates so parasitic capacitance becomes negative',
+                  'Routing clock nets exclusively over un-contacted floating n-wells to maximize substrate resistance',
+                  'Connecting the NMOS p-substrate directly to V_DD and the PMOS n-well to GND'
+                ],
+                correctIndex: 0,
+                modelAnswer: 'Latch-up triggers when substrate/well resistance R_sub or R_well develops a >0.7 V drop that forward-biases the parasitic BJT emitter-base junction, engaging positive feedback (beta_n * beta_p >= 1). Placing frequent well/substrate taps and guard rings shunts parasitic current to supply rails and lowers R_well/R_sub.',
+                explanation: 'Option A is correct: Frequent heavily doped well/substrate ties and guard rings reduce parasitic well/substrate series resistances (R_well, R_sub), preventing voltage drops large enough (~0.7 V) to turn on the parasitic thyristor. Option D forward-biases the well-substrate PN junction immediately. Options B and C worsen reliability.',
+                hints: [
+                  'Identify the two parasitic BJTs in bulk CMOS: vertical PNP (p+/n-well/p-sub) and lateral NPN (n+/p-sub/n-well).',
+                  'Latch-up requires parasitic loop gain beta_PNP * beta_NPN >= 1 and IR voltage drop >= 0.7 V across R_well or R_sub.',
+                  'To stop R_well * I or R_sub * I from reaching 0.7 V, minimize the parasitic substrate/well resistance.',
+                  'Use low-resistance substrate/well contacts (taps) and minority-carrier guard rings connected to GND and V_DD.'
+                ],
+                expectedKeywords: ['latch-up', 'scr', 'parasitic bjt', 'guard ring', 'well tap', 'substrate resistance']
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+
+  fpga_architecture: {
+    id: 'fpga_architecture',
+    name: 'FPGA Architecture',
+    department: 'Digital & Reconfigurable Systems',
+    topics: {
+      'lut_architecture': {
+        name: 'LUT Architecture',
+        concepts: {
+          'lut_sram_mapping_clb': {
+            name: 'Lookup Table Truth-Table Mapping, CLB Slices & Timing Closure',
+            questions: [
+              {
+                id: 'fpga_lut_num_1',
+                type: 'mcq',
+                format: 'Numerical',
+                difficulty: 'Intermediate',
+                bloomLevel: 'Application',
+                questionText: 'How many SRAM configuration memory bits does a single k-input FPGA lookup table (LUT6, k = 6) require to implement an arbitrary single-output Boolean truth table?',
+                numericalDetails: {
+                  formula: 'SRAM Configuration Bits per k-input LUT = 2^k = 2^6 = 64 bits',
+                  givenParameters: { 'k (LUT inputs)': '6 inputs', 'outputs per single LUT6': '1 output bit' },
+                  stepByStep: '1. A k-input combinational logic function has 2^k possible input combinations. 2. Each combination maps to 1 stored output bit in SRAM cells routed through a 2^k:1 multiplexer. 3. For k = 6, 2^6 = 64 SRAM configuration bits.',
+                  unit: 'bits',
+                  calculatedValue: 64
+                },
+                options: [
+                  '64 SRAM configuration bits',
+                  '12 SRAM configuration bits',
+                  '32 SRAM configuration bits',
+                  '128 SRAM configuration bits'
+                ],
+                correctIndex: 0,
+                modelAnswer: 'A k-input combinational FPGA lookup table (LUT) implements any arbitrary Boolean function of k variables by storing its complete 2^k-row truth table in SRAM cells fed into a 2^k-to-1 multiplexer. For a 6-input LUT (LUT6), 2^6 = 64 SRAM bits are required.',
+                explanation: 'Option A is correct: Storing the full truth table for k = 6 independent Boolean inputs requires 2^6 = 64 SRAM bits. Option B multiplies 6*2. Option C corresponds to 2^5 = 32 (LUT5). Option D corresponds to 2^7 = 128.',
+                hints: [
+                  'Consider how many rows appear in a complete Boolean truth table with k input variables.',
+                  'An FPGA k-LUT stores one output bit per truth-table row and selects it via a multiplexer tree controlled by the k inputs.',
+                  'Evaluate 2^k for a standard 6-input LUT (k = 6).',
+                  '2^6 equals 64 SRAM configuration bits.'
+                ],
+                expectedKeywords: ['lut6', '64 bits', 'truth table', 'sram', 'multiplexer', 'boolean function']
+              },
+              {
+                id: 'fpga_lut_q2',
+                type: 'mcq',
+                format: 'Theory',
+                difficulty: 'Intermediate',
+                bloomLevel: 'Analysis',
+                questionText: 'Within an FPGA Configurable Logic Block (CLB), what functional difference distinguishes a LUT operating in Distributed RAM / SRL mode from a standard combinational LUT?',
+                options: [
+                  'Its internal configuration SRAM cells become dynamically writable synchronous memory (or shift-register stages) via dedicated write-enable/clock routing, rather than remaining read-only combinational truth tables',
+                  'It permanently converts programmable interconnect switches into hard-wired ASIC metal traces after power-up',
+                  'It bypasses all flip-flops and clocks to operate purely as an unclocked analog comparator',
+                  'It replaces external DDR SDRAM controllers without consuming any logic slice routing resources'
+                ],
+                correctIndex: 0,
+                modelAnswer: 'In SLICEM/memory-capable FPGA LUTs (e.g., distributed RAM or SRL32), additional write-address decoder and synchronous write-clock circuitry allow user RTL to dynamically write into the LUT SRAM array during operation, implementing shallow high-bandwidth FIFOs or delay lines without allocating dedicated BRAM blocks.',
+                explanation: 'Option A is correct: Memory-capable LUTs expose write-enable and synchronous clock signals to update the LUT truth-table SRAM array at runtime as small distributed RAM or shift registers. Option B is false (FPGAs remain reprogrammable). Options C and D are technically inaccurate.',
+                hints: [
+                  'Contrast read-only configuration SRAM access during normal logic mode against SLICEM write ports.',
+                  'Think about where small, low-latency scratchpad arrays or 16/32-bit shift registers live in an FPGA slice.',
+                  'A LUT truth table is physically made of SRAM cells; exposing write strobe and address allows runtime writes.',
+                  'This allows synchronous writes into distributed LUTRAM while combinational reads remain asynchronous.'
+                ],
+                expectedKeywords: ['distributed ram', 'clb', 'sram', 'slicem', 'synchronous write', 'shift register']
+              },
+              {
+                id: 'fpga_lut_q3',
+                type: 'mcq',
+                format: 'Analysis',
+                difficulty: 'Advanced',
+                bloomLevel: 'Evaluation',
+                questionText: 'During FPGA static timing closure, a registered path between two CLB flip-flops shows negative setup slack caused by a chain of six cascaded 6-LUTs and long programmable routing delays. Which RTL architectural optimization directly increases f_max without altering overall functional behavior?',
+                options: [
+                  'Pipelining the combinational LUT chain by inserting intermediate CLB registers (flip-flops) to halve logic levels per clock period, while retiming register boundaries',
+                  'Converting synchronous flip-flops into transparent combinational latches driven by unbuffered clock gating',
+                  'Increasing the target FPGA core clock frequency in the XDC/SDC constraint file without modifying RTL',
+                  'Disabling place-and-route timing analysis so negative slack warnings are hidden from reports'
+                ],
+                correctIndex: 0,
+                modelAnswer: 'Setup timing constraint requires T_clk >= t_clk_to_q + t_comb + t_route + t_setup - T_skew. Inserting pipeline registers cuts t_comb + t_route (number of cascaded LUT levels + routing hops) between adjacent flip-flops, increasing the maximum sustainable clock frequency f_max at the cost of extra latency cycles.',
+                explanation: 'Option A is correct: Because every CLB LUT already pairs with dedicated flip-flops in the same slice, pipelining breaks the 6-LUT critical path into shorter register-to-register segments, dramatically reducing combinational/routing delay per cycle. Options C and D only mask timing violations; Option B creates clock-skew hazards.',
+                hints: [
+                  'Write the setup time inequality: T_clk >= t_co + t_logic + t_route + t_setup.',
+                  'Recall that excessive cascaded LUTs increase both t_logic (LUT delay) and inter-CLB programmable routing delay t_route.',
+                  'Check what hardware resources sit immediately at the output of every FPGA LUT inside a CLB slice.',
+                  'Insert pipeline flip-flops to split the deep combinational path across multiple clock cycles.'
+                ],
+                expectedKeywords: ['setup slack', 'pipelining', 'f_max', 'lut', 'routing delay', 'retiming']
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+
+  electronics_devices: {
+    id: 'electronics_devices',
+    name: 'Electronics Engineering',
+    department: 'Electronics & Semiconductor Devices',
+    topics: {
+      'mosfet_operating_regions': {
+        name: 'MOSFET Operating Regions',
+        concepts: {
+          'mosfet_bias_saturation': {
+            name: 'MOSFET Cutoff, Triode & Saturation Regions and Drain Current Equations',
+            questions: [
+              {
+                id: 'elec_mosfet_num_1',
+                type: 'mcq',
+                format: 'Numerical',
+                difficulty: 'Intermediate',
+                bloomLevel: 'Application',
+                questionText: 'An enhancement-mode n-channel MOSFET has threshold voltage V_th = 1.0 V, process transconductance parameter k_n = mu_n*C_ox*(W/L) = 2.0 mA/V^2, lambda = 0 V^-1, V_GS = 3.0 V, and V_DS = 4.0 V. Determine its operating region and drain current I_D.',
+                numericalDetails: {
+                  formula: 'Check V_GS > V_th (3V > 1V) and V_DS >= V_GS - V_th (4V >= 2V -> Saturation); I_D = 0.5 * k_n\'*(W/L) * (V_GS - V_th)^2 = 0.5 * 2 mA/V^2 * (3 - 1)^2 = 4.0 mA',
+                  givenParameters: { 'V_th': '1.0 V', 'V_GS': '3.0 V', 'V_DS': '4.0 V', 'k_n = mu_n*C_ox*(W/L)': '2.0 mA/V^2', 'lambda': '0 V^-1' },
+                  stepByStep: '1. Overdrive voltage V_ov = V_GS - V_th = 3.0 - 1.0 = 2.0 V. 2. Since V_DS = 4.0 V >= V_ov (2.0 V), the nMOSFET is in Saturation (pinch-off). 3. Drain current I_D = 0.5 * 2.0 mA/V^2 * (2.0 V)^2 = 1.0 * 4 = 4.0 mA.',
+                  unit: 'mA',
+                  calculatedValue: 4
+                },
+                options: [
+                  'Saturation region with I_D = 4.0 mA',
+                  'Triode (linear) region with I_D = 4.0 mA',
+                  'Saturation region with I_D = 8.0 mA',
+                  'Cutoff region with I_D = 0 mA'
+                ],
+                correctIndex: 0,
+                modelAnswer: 'Since V_GS = 3.0 V > V_th = 1.0 V, the overdrive voltage is V_ov = 2.0 V. Because V_DS = 4.0 V >= V_ov = 2.0 V, the nMOSFET operates in saturation (channel pinched off near the drain), yielding I_D = 0.5 * 2.0 mA/V^2 * (2.0)^2 = 4.0 mA.',
+                explanation: 'Option A is correct: Both saturation conditions V_GS > V_th and V_DS >= V_GS - V_th (4.0 V >= 2.0 V) hold, so quadratic saturation law gives I_D = 4.0 mA. Option B misidentifies the region (triode requires V_DS < 2.0 V). Option C omits the factor of 1/2. Option D incorrectly assumes cutoff.',
+                hints: [
+                  'First calculate the overdrive voltage V_ov = V_GS - V_th.',
+                  'Compare V_DS against V_ov: if V_DS < V_ov it is in triode; if V_DS >= V_ov it is in saturation.',
+                  'Because V_DS = 4.0 V >= 2.0 V, select the saturation current formula I_D = (1/2) * k_n * (V_GS - V_th)^2.',
+                  'Substitute k_n = 2.0 mA/V^2 and V_ov = 2.0 V into the square-law equation.'
+                ],
+                expectedKeywords: ['mosfet', 'saturation', 'overdrive voltage', 'pinch-off', 'drain current', '4.0 ma']
+              },
+              {
+                id: 'elec_mosfet_q2',
+                type: 'mcq',
+                format: 'Theory',
+                difficulty: 'Intermediate',
+                bloomLevel: 'Analysis',
+                questionText: 'What physical phenomenon inside a MOSFET channel causes finite output resistance r_o = 1 / (lambda * I_D) when V_DS increases beyond V_GS - V_th in the saturation region?',
+                options: [
+                  'Channel-length modulation: increasing V_DS expands the drain depletion region toward the source, shortening the effective conducting channel length L_eff and slightly raising I_D',
+                  'Complete gate-oxide dielectric breakdown converting the insulating SiO2 barrier into an ohmic short circuit',
+                  'Reversal of channel majority carriers from electrons to protons inside the p-type substrate',
+                  'Zero carrier drift velocity causing drain current I_D to drop exponentially to zero as V_DS rises'
+                ],
+                correctIndex: 0,
+                modelAnswer: 'Beyond V_DS = V_ov, the pinch-off point moves incrementally away from the drain toward the source by delta_L as V_DS increases. Since I_D is inversely proportional to effective channel length (L - delta_L), drain current rises linearly with V_DS as (1 + lambda*V_DS), producing finite small-signal output resistance r_o = (lambda * I_D)^-1.',
+                explanation: 'Option A is correct: Channel-length modulation shortens L_eff as drain-to-body reverse bias widens the drain depletion region, introducing the (1 + lambda * V_DS) factor and finite output resistance r_o = V_A / I_D. Options B, C, and D do not explain Early-effect / channel-length modulation.',
+                hints: [
+                  'Consider what happens to the pinch-off point near the drain terminal when V_DS keeps increasing past V_DSAT = V_GS - V_th.',
+                  'Remember that saturation current I_D varies inversely with the effective channel length L_eff.',
+                  'A wider drain depletion region reduces L_eff = L - delta_L, making I_D gently slope upward with V_DS.',
+                  'This Early-like effect introduces channel-length modulation parameter lambda and finite r_o = 1 / (lambda * I_D).'
+                ],
+                expectedKeywords: ['channel-length modulation', 'output resistance', 'lambda', 'pinch-off', 'depletion region', 'mosfet']
+              },
+              {
+                id: 'elec_mosfet_q3',
+                type: 'mcq',
+                format: 'Design',
+                difficulty: 'Advanced',
+                bloomLevel: 'Analysis',
+                questionText: 'In an n-channel MOSFET whose source terminal rises to a positive potential V_SB > 0 relative to the grounded p-substrate, how does the Body Effect alter threshold voltage V_th and drain current?',
+                options: [
+                  'The depletion region beneath the channel widens, increasing the threshold voltage V_th = V_th0 + gamma*(sqrt(2*phi_F + V_SB) - sqrt(2*phi_F)) and reducing drain current I_D for a fixed V_G',
+                  'Threshold voltage V_th drops linearly to zero volts, driving the transistor deeper into triode conduction',
+                  'Substrate-to-source reverse bias eliminates oxide capacitance C_ox completely from small-signal transconductance',
+                  'Threshold voltage becomes independent of doping density and source-body bias V_SB'
+                ],
+                correctIndex: 0,
+                modelAnswer: 'Positive source-to-body voltage V_SB reverse-biases the source-substrate PN junction, widening the bulk depletion region and exposing more negatively ionized acceptor charge Q_dep. A larger gate voltage is then needed to invert the channel, raising V_th and lowering (V_GS - V_th) and I_D.',
+                explanation: 'Option A is correct: Reverse body bias V_SB > 0 widens the depletion region, increasing the bulk charge term in V_th via body-effect coefficient gamma, which increases V_th and reduces overdrive voltage V_GS - V_th. Options B, C, and D contradict MOS electrostatics.',
+                hints: [
+                  'Treat the p-type body/substrate as a secondary back-gate terminal reverse-biased when V_SB > 0.',
+                  'Reverse bias widens the depletion region beneath the inversion layer, exposing more fixed acceptor ions.',
+                  'More immobile depletion charge requires greater positive gate voltage to attract inversion electrons.',
+                  'Therefore V_th increases according to V_th0 + gamma*(sqrt(2*phi_F + V_SB) - sqrt(2*phi_F)), reducing I_D.'
+                ],
+                expectedKeywords: ['body effect', 'threshold voltage', 'depletion region', 'source-body bias', 'gamma', 'drain current']
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
 };
 
 /**
@@ -3400,7 +3691,10 @@ export function resolveAcademicContext(inputContext = {}) {
             (normTopic.includes('shannon') && (tKey.includes('information') || tNameNorm.includes('information'))) ||
             (normTopic.includes('kruskal') && (tKey.includes('kruskal') || tNameNorm.includes('kruskal'))) ||
             (normTopic.includes('hash') && (tKey.includes('hash') || tNameNorm.includes('hash'))) ||
-            (normTopic.includes('pid') && (tKey.includes('pid') || tNameNorm.includes('pid')))) {
+            (normTopic.includes('pid') && (tKey.includes('pid') || tNameNorm.includes('pid'))) ||
+            ((normTopic.includes('cmos inverter') || (matchedSubjectKey === 'vlsi_design' && (normTopic.includes('cmos') || normTopic.includes('inverter')))) && tKey.includes('cmos')) ||
+            ((normTopic.includes('lut') || (matchedSubjectKey === 'fpga_architecture' && (normTopic.includes('fpga') || normTopic.includes('clb')))) && tKey.includes('lut')) ||
+            ((normTopic.includes('mosfet') || (matchedSubjectKey === 'electronics_devices' && normTopic.includes('operating region'))) && tKey.includes('mosfet'))) {
           const matchLen = Math.max(tKey.length, tNameNorm.length);
           if (matchLen > bestScore) {
             bestScore = matchLen;
@@ -4511,7 +4805,7 @@ export function GenerateQuestion(context) {
         // Priority 1a: Check if questionText specifically matches concept or refined subtopic keywords
         const normReqTopic = normalizeString(context.requestedTopic || topic);
         let matched = regConcept.questions.find(q => {
-          const qTextLower = q.questionText.toLowerCase();
+          const qTextLower = String(q.questionText || '').toLowerCase();
           if (normConcept.includes('rollback') && (qTextLower.includes('rollback') || qTextLower.includes('canary'))) return true;
           if (normConcept.includes('drift') && qTextLower.includes('drift')) return true;
           if (normConcept.includes('validation') && qTextLower.includes('validation gate')) return true;
@@ -4833,7 +5127,14 @@ export function ValidateQuestion(questionPackage = {}, context = {}) {
 
   const expectedSubj = String(context.subjectName || context.subject || '').trim().toLowerCase();
   const lowerQSubj = qSubj.toLowerCase();
-  if (expectedSubj && lowerQSubj && expectedSubj !== lowerQSubj && !lowerQSubj.includes(expectedSubj) && !expectedSubj.includes(lowerQSubj)) {
+  const sameRegisteredSubject = expectedSubj && lowerQSubj && Object.entries(ACADEMIC_REGISTRY).some(([sKey, sObj]) => {
+    const keyNorm = sKey.replace(/_/g, ' ').toLowerCase();
+    const nameNorm = String(sObj.name || '').toLowerCase();
+    const matchesExpected = expectedSubj === keyNorm || expectedSubj === nameNorm || nameNorm.includes(expectedSubj);
+    const matchesQuestion = lowerQSubj === keyNorm || lowerQSubj === nameNorm || nameNorm.includes(lowerQSubj);
+    return matchesExpected && matchesQuestion;
+  });
+  if (expectedSubj && lowerQSubj && expectedSubj !== lowerQSubj && !lowerQSubj.includes(expectedSubj) && !expectedSubj.includes(lowerQSubj) && !sameRegisteredSubject) {
     failGate('gateA', 'Gate A (Context Integrity)', `Context Integrity Error: Question subject "${qSubj}" does not match authoritative context "${context.subjectName || context.subject}".`);
   }
 
@@ -5124,15 +5425,48 @@ export function ValidateQuestion(questionPackage = {}, context = {}) {
   // ----------------------------------------------------
   // GATE C: QUESTION QUALITY, CLARITY & TOPIC GROUNDING
   // ----------------------------------------------------
-  if (!qText || qText.trim().length < 20) {
+  const trimmedQ = qText.trim();
+  if (!qText || trimmedQ.length < 20) {
     failGate('gateC', 'Gate C (Question Quality)', 'Question text is missing, empty, or shorter than 20 characters.');
   } else {
-    const trimmedQ = qText.trim();
     if (!/[?.!:\)\]]$/.test(trimmedQ)) {
       failGate('gateC', 'Gate C (Question Quality)', 'Question text must conclude with proper punctuation (e.g., "?", ".", or ":").');
     }
     if (/\$\{[^}]*\}|\bundefined\b|\bNaN\b|\[object Object\]/.test(trimmedQ)) {
       failGate('gateC', 'Gate C (Question Quality)', 'Question text contains unparsed template variable or interpolation leak.');
+    }
+
+    // Cross-Domain Specificity / Reusability Check (reject if swapping topic/subject leaves an empty generic shell)
+    const DOMAIN_SHELL_STOPWORDS = new Set([
+      'what', 'which', 'how', 'why', 'explain', 'describe', 'define', 'discuss', 'analyze',
+      'evaluate', 'determine', 'calculate', 'compare', 'contrast', 'identify', 'state', 'outline',
+      'the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'when', 'where', 'does',
+      'role', 'purpose', 'importance', 'significance', 'fundamental', 'basic', 'core', 'main',
+      'primary', 'key', 'essential', 'general', 'overall', 'principle', 'principles', 'mechanism',
+      'mechanisms', 'framework', 'system', 'systems', 'process', 'processes', 'operation',
+      'operational', 'behavior', 'behaviour', 'performance', 'efficiency', 'stability',
+      'application', 'applications', 'concept', 'concepts', 'theory', 'theoretical', 'model',
+      'models', 'method', 'methods', 'technique', 'design', 'analysis', 'factor', 'factors',
+      'parameter', 'parameters', 'variable', 'variables', 'constraint', 'constraints',
+      'relationship', 'relationships', 'component', 'components', 'structure', 'function',
+      'functional', 'dynamics', 'invariant', 'invariants', 'engineering', 'science', 'domain',
+      'discipline', 'subject', 'topic', 'field', 'context', 'based', 'using', 'within', 'across',
+      'between', 'during', 'under', 'affect', 'affects', 'influence', 'govern', 'governs', 'governing'
+    ]);
+    let maskedQ = trimmedQ;
+    [qSubj, qTopic, qConcept].filter(s => s && s.length >= 3).forEach(lbl => {
+      const esc = lbl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      maskedQ = maskedQ.replace(new RegExp(`\\b${esc}\\b`, 'gi'), '<TOPIC>');
+    });
+    const genericShellRe = /^(?:what|which|explain|describe|outline|state|discuss|how|why)\s+(?:is|are|does|do)?\s*(?:the\s+)?(?:fundamental|core|basic|primary|main|key|essential|general|underlying|governing|operational)\s+(?:role|purpose|significance|importance|principle|principles|mechanism|mechanisms|framework|functioning|function|behavior|concept|theory|basis)\s+(?:of\s+)?<TOPIC>(?:\s+(?:in|for|within)\s+(?:this\s+)?(?:subject|topic|domain|discipline|engineering|science|systems?|applications?|practice))?[?.!]?$/i;
+    const labelSet = new Set(`${qSubj} ${qTopic}`.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 3));
+    const qTokens = trimmedQ.toLowerCase().split(/[^a-z0-9_]+/).filter(w => w.length >= 3);
+    const domainSpecificTokens = qTokens.filter(w => !DOMAIN_SHELL_STOPWORDS.has(w) && !labelSet.has(w));
+    const hasEquationsOrUnits = /[=<>≈≠≤≥^√∑∫∂]/.test(trimmedQ) ||
+      /\b\d+(?:\.\d+)?\s*(?:V|mV|kV|A|mA|Hz|kHz|MHz|GHz|W|mW|uW|kW|rad\/s|rpm|N|Nm|Pa|kPa|MPa|GPa|s|ms|us|ns|L|mL|mg\/L|mol|M|mM|bits?|kbps|Mbps|dB|%)\b/i.test(trimmedQ) ||
+      Boolean(questionPackage.diagramSvg) || Boolean(questionPackage.numericalDetails);
+    if (genericShellRe.test(maskedQ) || (!hasEquationsOrUnits && domainSpecificTokens.length < 2 && qTokens.length <= 22)) {
+      failGate('gateC', 'Gate C (Question Quality)', 'Specificity Gate failed: Question uses a domain-agnostic shell that could be reused across unrelated subjects without technical substance.');
     }
   }
 

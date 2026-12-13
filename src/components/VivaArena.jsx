@@ -63,6 +63,47 @@ export default function VivaArena({
   
   // Perspective Modes: 'engineer' | 'researcher' | 'startup'
   const [industryPerspective, setIndustryPerspective] = useState('engineer');
+  // Explicit Opt-In Camera Monitoring State (Never secret)
+  const [cameraStatus, setCameraStatus] = useState(() => (
+    topicModel?.integrityConfig?.requireCameraMonitoring ? 'pending_permission' : 'optional_off'
+  ));
+  const cameraStreamRef = useRef(null);
+
+  const reportIntegrityEvent = (type, details, extra = {}) => {
+    const attemptId = topicModel?.attemptId || topicModel?.id;
+    if (!attemptId || !String(attemptId).startsWith('att_')) return;
+    fetch('/api/assessments/integrity-observation', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        attemptId,
+        studentId: currentUser?.regNo || currentUser?.username,
+        observation: { type, details, ...extra }
+      })
+    }).catch(() => {});
+  };
+
+  const requestCameraMonitoring = async () => {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setCameraStatus('unavailable');
+      reportIntegrityEvent('camera_status', 'Camera hardware or MediaDevices API unavailable in browser.', { cameraStatus: 'unavailable' });
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      if (cameraStreamRef.current) {
+        cameraStreamRef.current.getTracks().forEach(t => t.stop());
+      }
+      cameraStreamRef.current = stream;
+      setCameraStatus('active');
+      reportIntegrityEvent('camera_status', 'Explicit browser camera monitoring permission granted.', { cameraStatus: 'active' });
+    } catch (err) {
+      const denied = err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError';
+      const nextStatus = denied ? 'denied' : 'unavailable';
+      setCameraStatus(nextStatus);
+      reportIntegrityEvent('camera_status', `Camera check status: ${nextStatus}`, { cameraStatus: nextStatus });
+    }
+  };
 
   // Topic search state
   const [topicInput, setTopicInput] = useState(topicModel?.title || 'MOSFET');
@@ -157,16 +198,34 @@ export default function VivaArena({
         const m = behavioralEngineRef.current.getMetrics();
         setBehaviorMetrics(m);
         soundEffects.playWarning();
-        const total = (m.tabSwitches || 0) + (m.pasteAttempts || 0) + (m.copyAttempts || 0);
-        if (total >= 3) {
-          handleDisqualifyViva();
-        }
+        reportIntegrityEvent('window_blur', 'Browser window lost focus during viva session.');
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden && behavioralEngineRef.current) {
+        behavioralEngineRef.current.handleTabSwitch();
+        setBehaviorMetrics(behavioralEngineRef.current.getMetrics());
+        reportIntegrityEvent('visibility_change', 'Assessment tab became hidden (visibilitychange).');
+      }
+    };
+
+    const handleFullscreenChange = () => {
+      if (!document.fullscreenElement) {
+        reportIntegrityEvent('fullscreen_exit', 'Exited fullscreen assessment mode.');
       }
     };
 
     window.addEventListener('blur', handleBlur);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
     return () => {
       window.removeEventListener('blur', handleBlur);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      if (cameraStreamRef.current) {
+        cameraStreamRef.current.getTracks().forEach(t => t.stop());
+      }
       stopSpeaking();
     };
   }, []);
@@ -1542,6 +1601,34 @@ export default function VivaArena({
                   <span>Audit: {behaviorMetrics.flaggedReasons[behaviorMetrics.flaggedReasons.length - 1]}</span>
                 </div>
               )}
+
+              {/* Explicit Opt-In Camera Monitoring Status & Limitations Notice */}
+              <div className="p-2.5 bg-[#0D1117] border border-[#30363D] rounded-[12px] space-y-1.5 text-[10px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#8B949E] font-bold uppercase">Camera Check:</span>
+                  <span className={`font-bold uppercase ${
+                    cameraStatus === 'active' ? 'text-[#39FF14]' :
+                    cameraStatus === 'denied' || cameraStatus === 'unavailable' ? 'text-[#FFB800]' : 'text-[#8B949E]'
+                  }`}>
+                    {cameraStatus === 'active' ? 'Active (Opt-In)' :
+                     cameraStatus === 'denied' ? 'Permission Denied' :
+                     cameraStatus === 'unavailable' ? 'Unavailable' :
+                     cameraStatus === 'pending_permission' ? 'Permission Requested' : 'Optional (Off)'}
+                  </span>
+                  {cameraStatus !== 'active' && (
+                    <button
+                      type="button"
+                      onClick={requestCameraMonitoring}
+                      className="px-2 py-0.5 rounded bg-[#21262D] hover:bg-[#30363D] text-[#00F5D4] font-bold cursor-pointer"
+                    >
+                      Enable
+                    </button>
+                  )}
+                </div>
+                <p className="text-[#8B949E] leading-relaxed">
+                  Advisory telemetry only: logs tab switches, window focus, fullscreen exit, clipboard actions, and explicit camera status; cannot detect external phones or prove misconduct automatically.
+                </p>
+              </div>
             </div>
 
             {/* 3. INDUSTRY READINESS & MULTI-PERSPECTIVE ENGINE */}
