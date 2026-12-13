@@ -555,11 +555,18 @@ export async function handleApiRequest(pathname, method, body, headers = {}) {
 
     const resolvedSubtopics = acq.knowledge?.subtopics || acq.knowledge?.knowledgeDimensions?.subtopics || [];
     const kbKeywords = acq.knowledge?.knowledgeDimensions?.technicalTerminology || [];
-    const hasRealDocument = Boolean(documentContext && documentContext.trim()) || acq.sourceType === 'verified_document';
+    const hasRealUploadedPassages = acq.sourceType === 'verified_document' &&
+      Array.isArray(acq.knowledge?.passages) &&
+      acq.knowledge.passages.some(p => p?.text && p.text.length >= 60 && !String(p.sourceFile || '').startsWith('syllabus:'));
+    const hasRealDocument = Boolean(documentContext && documentContext.trim().length >= 60) || hasRealUploadedPassages;
     const kbEvidence = acq.adequateKnowledge && acq.knowledge?.passages?.length > 0
       ? acq.knowledge.passages.slice(0, 6).map(p => `[${p.sourceFile || 'Ref'}, p.${p.pageNumber || 1}] ${p.text}`).join('\n\n')
       : (documentContext ? documentContext.slice(0, 2000) : '');
-    const docEvidenceForExtract = hasRealDocument ? (documentContext || kbEvidence) : '';
+    const docEvidenceForExtract = hasRealDocument
+      ? (documentContext && documentContext.trim().length >= 60
+          ? documentContext
+          : acq.knowledge.passages.filter(p => p?.text && p.text.length >= 60).map(p => p.text).join('\n\n'))
+      : '';
 
     // Single active model (llama3.2:latest) with bounded context window num_ctx: 2048
     const localModel = modelRegistry.getModelForRole('reasoning') || SINGLE_ACTIVE_MODEL;

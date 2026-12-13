@@ -2102,7 +2102,7 @@ export function generateOfflineDeepQuestions(rawTopic, targetCount = 10, documen
   // 1. If document context was uploaded, extract key concepts from the uploaded document!
   if (documentText && documentText.length > 50) {
     const docQuestions = generateQuestionsFromDocument(documentText, cleanTopic, count);
-    if (docQuestions.length >= count) {
+    if (docQuestions.length > 0) {
       return docQuestions.slice(0, count).map(q => ({ ...q, subject: cleanSubj || q.subject || cleanTopic, sourceType: 'offline_ontology' }));
     }
   }
@@ -2260,10 +2260,12 @@ export function generateQuestionsFromDocument(documentText, topic, count = 10) {
   const questions = [];
   const cleanTopic = topic || 'Uploaded Subject Material';
 
-  paragraphs.slice(0, count).forEach((para, idx) => {
-    const sentences = para.split(/(?<=[.!?])\s+/).map(s => s.trim()).filter(s => s.length > 24);
-    const keySentence = sentences[0] || para.slice(0, 180);
-    const supportingSentence = sentences[1] || para.slice(0, 220);
+  paragraphs.slice(0, count * 2).forEach((para, idx) => {
+    if (questions.length >= count) return;
+    const sentences = para.split(/(?<=[.!?])\s+/).map(s => s.trim()).filter(s => s.length >= 40);
+    const keySentence = sentences[0] || (para.length >= 45 ? para.slice(0, 180) : '');
+    if (!keySentence || keySentence.length < 40) return;
+    const supportingSentence = sentences[1] || '';
 
     const techTerms = Array.from(new Set(
       (keySentence.match(/\b[a-zA-Z][a-zA-Z0-9_\-/]{2,}\b/g) || [])
@@ -2273,9 +2275,18 @@ export function generateQuestionsFromDocument(documentText, topic, count = 10) {
     const secondaryTerm = techTerms.find(w => w !== focusSubject && w.length >= 4) || cleanTopic;
 
     const eqMatch = keySentence.match(/\b([A-Za-z][A-Za-z0-9_*/\-]{0,18}(?:\([A-Za-z0-9_,\s]+\))?)\s*=\s*([^.,;)\n]+)/);
-    const causalMatch = keySentence.match(/^(.*?)\b(because|due to|causes|increases|decreases|reduces|prevents|enables|requires|determines|produces|occurs when|results in|leads to)\b\s+(.+?)[.!?]?$/i);
-    const defMatch = keySentence.match(/^([A-Za-z0-9\s\-()/]{3,55}?)\s+(?:is defined as|refers to|represents|consists of|measures)\s+(.+?)[.!?]?$/i);
+    const causalMatch = keySentence.match(/^(.*?)\b(because|due to|causes|increases|decreases|reduces|prevents|enables|requires|determines|produces|occurs when|results in|leads to|relates?|aligns?|attenuates?|scales?|achieves?|captures?|modulates?|controls?|converts?|transforms?|maps?|enforces?|guarantees?|stabilizes?|maintains?|regulates?)\b\s+(.+?)[.!?]?$/i);
+    const mechanismMatch = keySentence.match(/^(.{15,}?)\s+\b(by|through|via|using)\b\s+(.{8,}?)[.!?]?$/i);
+    const defMatch = keySentence.match(/^([A-Za-z0-9\s\-()/]{3,65}?)\s+(?:is defined as|refers to|represents|consists of|measures)\s+(.+?)[.!?]?$/i);
     const numMatch = keySentence.match(/(\d+(?:\.\d+)?)\s*(%|mV|V|kV|mA|A|uW|mW|W|kHz|MHz|GHz|Hz|ms|ns|s|MPa|kPa|dB|bits?|kbps|Mbps)/i);
+
+    if (!eqMatch &&
+        !(causalMatch && causalMatch[1].trim().length >= 8 && causalMatch[3].trim().length >= 10) &&
+        !mechanismMatch &&
+        !defMatch &&
+        !numMatch) {
+      return;
+    }
 
     let questionText = '';
     let correctOption = '';
@@ -2299,6 +2310,24 @@ export function generateQuestionsFromDocument(documentText, topic, count = 10) {
         `Check whether each term enters linearly, quadratically, or inversely in determining ${lhs}.`,
         `Compare the sign and scaling behavior implied by ${rhs}.`,
         `Match the exact symbolic relationship defining ${lhs} without inverting multiplicative factors.`
+      ];
+    } else if (mechanismMatch && mechanismMatch[1].trim().length >= 15) {
+      const outcomeClause = mechanismMatch[1].trim();
+      const connector = mechanismMatch[2].trim();
+      const methodClause = mechanismMatch[3].trim();
+      questionText = `In ${cleanTopic}, what mechanism enables "${outcomeClause}"?`;
+      correctOption = `It is achieved ${connector} ${methodClause}.`;
+      distractors = [
+        `It eliminates ${secondaryTerm} completely by bypassing ${focusSubject} feedback.`,
+        `It operates exclusively under zero-input equilibrium with no dependence on ${focusSubject}.`,
+        `It reverses the active flow path of ${focusSubject} without constraining ${secondaryTerm}.`
+      ];
+      learningObjective = `Explain how ${methodClause.slice(0, 55)} achieves ${focusSubject} behavior in ${cleanTopic}.`;
+      hints = [
+        `Examine the action that produces "${outcomeClause.slice(0, 60)}".`,
+        `Focus on the role of ${focusSubject} in driving the stated behavior.`,
+        `Verify which physical or algorithmic means (${connector} ...) enforces the boundary effect.`,
+        `Select the explanation matching "${connector} ${methodClause.slice(0, 45)}".`
       ];
     } else if (causalMatch && causalMatch[1].trim().length >= 8 && causalMatch[3].trim().length >= 10) {
       const antecedent = causalMatch[1].trim();
@@ -2337,19 +2366,17 @@ export function generateQuestionsFromDocument(documentText, topic, count = 10) {
       ];
     } else {
       const conciseClaim = keySentence.length > 155 ? `${keySentence.slice(0, 152)}...` : keySentence;
-      questionText = numMatch
-        ? `When evaluating ${focusSubject} in ${cleanTopic} where quantitative parameter ${numMatch[1]} ${numMatch[2]} is specified, which statement accurately captures the technical mechanism documented?`
-        : `Which technical condition regarding ${focusSubject} and ${secondaryTerm} accurately reflects the physical constraint stated for ${cleanTopic}?`;
+      questionText = `When evaluating ${focusSubject} in ${cleanTopic} where ${numMatch[1]} ${numMatch[2]} applies, which physical behavior follows directly from the reference?`;
       correctOption = conciseClaim;
       distractors = [
         `${focusSubject} exhibits lossless linear behavior that eliminates ${secondaryTerm} constraints altogether.`,
         `Setting ${focusSubject} to zero keeps steady-state ${cleanTopic} output identical across operating modes.`,
         `Reverse polarity or unconstrained scaling leaves ${secondaryTerm} independent of ${focusSubject}.`
       ];
-      learningObjective = `Verify technical conditions governing ${focusSubject} in ${cleanTopic}.`;
+      learningObjective = `Verify quantitative threshold behavior for ${focusSubject} in ${cleanTopic}.`;
       hints = [
         `Examine the documented relationship governing ${focusSubject}.`,
-        numMatch ? `Pay close attention to the threshold/value ${numMatch[1]} ${numMatch[2]} and its physical units.` : `Consider how ${secondaryTerm} responds under constrained ${cleanTopic} operation.`,
+        `Pay close attention to the threshold/value ${numMatch[1]} ${numMatch[2]} and its physical units.`,
         `Eliminate options claiming unconstrained or zero-loss behavior contradicting physical bounds.`,
         `Select the option directly matching the constraint stated for ${focusSubject}.`
       ];

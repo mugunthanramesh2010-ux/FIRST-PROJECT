@@ -183,7 +183,8 @@ export class OutputValidator {
     }
     if (qLower.includes('core operational mechanism and governing significance') ||
         qLower.includes('explain the conceptual mechanism and governing equations for this topic') ||
-        qLower.includes('explain the core operational boundary conditions of this topic')) {
+        qLower.includes('explain the core operational boundary conditions of this topic') ||
+        /which technical condition regarding .+ accurately reflects the physical constraint/i.test(qLower)) {
       checks.reasons.push('Question contains banned generic fallback template phrasing.');
     }
     if (qLower.includes('core theoretical framework')) {
